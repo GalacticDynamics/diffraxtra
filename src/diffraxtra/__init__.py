@@ -6,6 +6,7 @@ __all__ = [
     "AbstractVectorizedDenseInterpolation",
     "VectorizedDenseInterpolation",
     "fixed_steps",
+    "subsample",
 ]
 
 from ._src import (
@@ -15,6 +16,7 @@ from ._src import (
     VectorizedDenseInterpolation,
     fixed_steps,
 )
+from ._src.subsample import subsample
 from ._version import (  # noqa: F401
     version as __version__,
     version_tuple as __version_tuple__,

@@ -312,3 +312,17 @@ def test_never_grows_storage():
             jax.tree.leaves(kept), jax.tree.leaves(sol.interpolation), strict=True
         )
     )
+
+
+def test_unvmapped_batch_is_rejected():
+    """A batched dense solution needs jax.vmap or VectorizedDenseInterpolation."""
+    batch = jax.vmap(solve)(jnp.zeros((2,)), jnp.full((2,), 3.0), jnp.array([1.0, 2.0]))
+    with pytest.raises(ValueError, match=r"jax\.vmap"):
+        subsample(batch, max_steps=8)
+
+
+def test_other_interpolation_is_rejected():
+    """Only diffrax.DenseInterpolation (or the vectorized wrapper) is supported."""
+    sol = eqx.tree_at(lambda s: s.interpolation, solve(), "not an interpolation")
+    with pytest.raises(TypeError, match="DenseInterpolation"):
+        subsample(sol, max_steps=8)

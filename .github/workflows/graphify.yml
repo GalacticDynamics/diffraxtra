@@ -1,0 +1,115 @@
+name: Refresh code graph
+
+# Rebuilds graphify-out/graph.json and opens a pull request if it drifted from the code, e.g.
+# because someone committed with SKIP=graphify-update. Never pushes to the default branch: the
+# graph is code-derived, but a bad rebuild is still a change nobody reviewed.
+#
+# This runs on Linux, and the committed graph is the Linux build: graphify does not build the same
+# graph on every operating system, and two writers on different platforms would rewrite each
+# other's graph every week. The commit hook rebuilds only on Linux, so a commit made on macOS or
+# Windows can leave the graph behind the code; the pull request this job opens brings it up to
+# date. That is the job working, and a graph that already matches opens nothing.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 7 * * 1" # Mondays, 07:00 UTC
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Rebuild graph
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read # to pick the milestone
+
+    steps:
+      # Actions cannot open pull requests with github.token in this repository (the workflow
+      # permissions forbid it), so the job mints a token from a GitHub App. Create the App and set
+      # GRAPHIFY_APP_ID and GRAPHIFY_APP_PRIVATE_KEY before the first run, which otherwise fails at
+      # this step. The App needs "Contents: Read and write" and "Pull requests: Read and write".
+      - name: Mint a GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.GRAPHIFY_APP_ID }}
+          private-key: ${{ secrets.GRAPHIFY_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+
+      # The version is pinned once, in the commit-check config, so this job clusters the graph
+      # exactly the way the commit hook does.
+      - name: Rebuild graph
+        run: |
+          # Require at least one digit and take the first hit, so a mention of the package in a
+          # comment cannot be picked up as a second "pin".
+          pin=$(grep -oE 'graphifyy==[0-9]+(\.[0-9]+)*' .pre-commit-config.yaml | head -1)
+          if [ -z "$pin" ]; then
+            echo "::error::no graphifyy== pin found in .pre-commit-config.yaml"
+            exit 1
+          fi
+          echo "Rebuilding with $pin"
+          # Same minor version as the hook's language_version (graph communities were seen to
+          # differ on 3.11).
+          PYTHONHASHSEED=0 uvx --python 3.12 --from "$pin" graphify update . --force
+
+      # A rebuild on one platform is byte-for-byte reproducible: .graphifyignore pins what is
+      # indexed, PYTHONHASHSEED=0 pins community numbering, and update leaves graph.json untouched
+      # when nothing changed. So a plain diff is a true drift check, but only because the committed
+      # graph is also built on Linux; one built elsewhere differs from this rebuild even when the
+      # code has not moved, and opens one pull request to replace it.
+      - name: Check for drift
+        id: drift
+        run: |
+          if git diff --quiet -- graphify-out/graph.json; then
+            echo "drifted=false" >> "$GITHUB_OUTPUT"
+            echo "The committed graph matches a fresh rebuild."
+          else
+            echo "drifted=true" >> "$GITHUB_OUTPUT"
+            echo "The committed graph has drifted from the code."
+          fi
+
+      # The default branch requires a milestone check. Dependabot's pull requests get the lowest
+      # open milestone named like an exact version (the next release), so this does too; the
+      # v1.x.x maintenance milestones do not match the pattern.
+      - name: Pick a milestone
+        id: milestone
+        if: steps.drift.outputs.drifted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=$(gh api --paginate "repos/$GITHUB_REPOSITORY/milestones?state=open" \
+            --jq '.[] | select(.title | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | "\(.title) \(.number)"' \
+            | sort -V | head -1 | cut -d' ' -f2)
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: Open pull request
+        if: steps.drift.outputs.drifted == 'true'
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          # The default branch requires signed commits. This commits through the GitHub API so
+          # GitHub signs it, and attributes it to the app, which also clears the ruleset's
+          # unattributed-changes rule.
+          sign-commits: true
+          add-paths: graphify-out/graph.json
+          milestone: ${{ steps.milestone.outputs.number }}
+          commit-message: "chore(graph): refresh the committed code graph"
+          title: "chore(graph): refresh the committed code graph"
+          body: |
+            Rebuild of `graphify-out/graph.json` on Linux. Either code changed in a commit made where
+            the commit hook does not rebuild (macOS or Windows), or the committed graph was built
+            on another operating system, and graphify does not build the same graph on every one.
+
+            Generated output, one line, collapsed by GitHub. Nothing to review beyond a green build.
+          branch: chore/refresh-graphify
+          delete-branch: true

@@ -13,8 +13,8 @@ __all__ = [
 import functools as ft
 import inspect
 from collections.abc import Mapping
-from dataclasses import _MISSING_TYPE, KW_ONLY, MISSING
-from typing import Any, Literal, TypeAlias
+from dataclasses import KW_ONLY, MISSING
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 import diffrax as dfx
 import equinox as eqx
@@ -23,6 +23,13 @@ from jaxtyping import Array, ArrayLike, Bool, PyTree, Real
 from plum import dispatch
 
 from .interp import VectorizedDenseInterpolation
+
+if TYPE_CHECKING:
+    from dataclasses import _MISSING_TYPE
+else:
+    # Python 3.15 removed `dataclasses._MISSING_TYPE` and made `MISSING` a
+    # `sentinel`; plum needs a real class here to dispatch on.
+    _MISSING_TYPE = type(MISSING)  # pylint: disable=invalid-name
 
 RealSz0Like: TypeAlias = Real[int | float | Array | np.ndarray[Any, Any], ""]
 BoolSz0Like: TypeAlias = Bool[ArrayLike, ""]

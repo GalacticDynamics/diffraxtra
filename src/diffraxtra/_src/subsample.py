@@ -69,7 +69,8 @@ def _subsample_interpolation(
             "for batched solutions."
         )
         raise ValueError(msg)
-    if max_steps >= interp.ts.shape[0] - 1:
+    capacity = interp.ts.shape[0] - 1
+    if max_steps >= capacity:
         return interp
 
     # Both paths have the same static layout, so mixed batches work under JIT.
@@ -87,6 +88,16 @@ def _subsample_interpolation(
     )
     width = max(flat_original.size, flat_hermite.size)
     dtype = jnp.result_type(flat_original, flat_hermite)
+
+    # Every packed interval is as wide as the wider layout, so solvers with a
+    # compact interpolant (e.g. Euler) can grow. Keep the original in that case.
+    time_bytes = interp.ts.dtype.itemsize
+    new_bytes = max_steps * (width * dtype.itemsize + 1 + time_bytes)
+    old_bytes = capacity * (
+        flat_original.size * flat_original.dtype.itemsize + time_bytes
+    )
+    if new_bytes >= old_bytes:
+        return interp
 
     def pack(infos: Any) -> jax.Array:
         data = jax.vmap(lambda info: _ravel(info)[0])(infos)
@@ -141,7 +152,9 @@ def subsample(soln: dfx.Solution, /, *, max_steps: int) -> dfx.Solution:
     These define cubic Hermite pieces; simply slicing the solver's original
     coefficients would give incorrect interpolation across skipped steps.
 
-    A budget at or above the original capacity leaves the interpolation unchanged.
+    A budget at or above the original capacity leaves the interpolation unchanged,
+    as does a budget whose packed storage would not be smaller (this can happen for
+    solvers with a compact interpolant, such as ``Euler``).
     When resampling, the new curve agrees at the sampling knots (both endpoints).
     Between knots it is an approximation, with no inherited solver tolerance
     guarantee. Increase ``max_steps`` and check convergence for your application.

@@ -282,3 +282,33 @@ def test_larger_budget_is_noop():
     small = subsample(sol, max_steps=1024)
     assert small.interpolation.ts.shape == sol.interpolation.ts.shape
     np.testing.assert_array_equal(small.evaluate(0.7), sol.evaluate(0.7))
+
+
+def test_never_grows_storage():
+    """Solvers with a compact interpolant keep their curve when packing would grow."""
+    sol = dfx.diffeqsolve(
+        dfx.ODETerm(lambda _t, y, _args: -y),
+        dfx.Euler(),
+        0.0,
+        2.0,
+        0.01,
+        1.0,
+        saveat=dfx.SaveAt(dense=True),
+        max_steps=1000,
+    )
+
+    def nbytes(s):
+        return sum(x.nbytes for x in jax.tree.leaves(s.interpolation))
+
+    for budget in [300, 600, 900]:
+        small = subsample(sol, max_steps=budget)
+        assert nbytes(small) <= nbytes(sol)
+    assert subsample(sol, max_steps=300).interpolation.ts.shape == (301,)
+    kept = subsample(sol, max_steps=600).interpolation
+    assert kept.ts.shape == sol.interpolation.ts.shape
+    assert all(
+        a is b
+        for a, b in zip(
+            jax.tree.leaves(kept), jax.tree.leaves(sol.interpolation), strict=True
+        )
+    )

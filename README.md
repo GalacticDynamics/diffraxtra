@@ -362,15 +362,17 @@ compact = subsample(soln, max_steps=4)
 compact.evaluate(0.5)
 ```
 
-A budget at or above the current capacity leaves the interpolation unchanged. If
-all accepted steps fit in `max_steps`, the original knots and solver
-interpolation are preserved exactly and unused padding is trimmed. Otherwise,
-the original dense curve's values and derivatives are sampled at `max_steps + 1`
-uniformly spaced times and fitted with cubic Hermite pieces. These match the
-original curve at sampling knots, including both endpoints; between knots they
-introduce approximation error. Increase `max_steps` and check convergence for
-your application. Solver tolerances do not bound this additional error. Use this
-for smooth ODEs; jumps and stochastic paths are not preserved by resampling.
+A budget at or above the current capacity leaves the interpolation unchanged, as
+does a budget whose packed storage would not be smaller (possible for solvers
+with a compact interpolant such as `Euler`). If all accepted steps fit in
+`max_steps`, the original knots and solver interpolation are preserved exactly
+and unused padding is trimmed. Otherwise, the original dense curve's values and
+derivatives are sampled at `max_steps + 1` uniformly spaced times and fitted
+with cubic Hermite pieces. These match the original curve at sampling knots,
+including both endpoints; between knots they introduce approximation error.
+Increase `max_steps` and check convergence for your application. Solver
+tolerances do not bound this additional error. Use this for smooth ODEs; jumps
+and stochastic paths are not preserved by resampling.
 
 The returned object is still a `diffrax.Solution`. `eqx.tree_at` replaces only
 its interpolation; saved `ts`, `ys`, solver state, and statistics retain their

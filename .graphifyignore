@@ -1,0 +1,5 @@
+# Index only the package source; everything outside src/ is out.
+# Tests are left out on purpose: they are about half the graph and a file rewritten on every
+# code commit, so the graph cannot say which tests cover a symbol (grep can).
+/*
+!/src/

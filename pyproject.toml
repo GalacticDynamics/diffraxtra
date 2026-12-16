@@ -27,7 +27,7 @@
   dynamic = ["version"]
   dependencies = [
     "diffrax>=0.7.1,<0.8",
-    "equinox>=0.11.10",
+    "equinox>=0.13.0",
     "jax>=0.7.2",
     "jaxmore>=0.5",
     "jaxtyping>=0.2.35",
@@ -226,6 +226,13 @@ constraint-dependencies = [
   "pillow>=10.3.0",
   # Jax
   "scipy>=1.14",
+  # jax 0.7 has no `jax.core.Jaxpr`, which optimistix (via diffrax) uses
+  # before 0.0.10, so `--resolution lowest` can't import diffrax without this.
+  "optimistix>=0.0.10",
+  # jaxmore needs `optional-dependencies`, which calls
+  # `packaging.utils.canonicalize_name(..., validate=...)`. packaging 23.0
+  # doesn't take `validate`; 24.0 does.
+  "packaging>=24.0",
   # Misc
   "opt-einsum>=3.3.0",
   # Transitive dependencies for --resolution lowest

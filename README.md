@@ -197,6 +197,27 @@ DiffEqSolver(...solver=Dopri5(...)...
 For a full enumeration of the ways to construct a `DiffEqSolver` object, see
 `diffraxtra.DiffEqSolver.from_`.
 
+#### Batches
+
+`y0_core_ndim` declares a batch: the number of trailing dims of each `y0` leaf
+that belong to one element. The solver's `loop_strategy` field says how the
+batch is solved. `NoLoop`, the default, solves it as one system with one
+step-size controller. `VMap`, `Vectorize` and `Scan` solve each element on its
+own, and `Determine` does that only when `t0` or `t1` is batched. Every strategy
+returns the solution batch-first.
+
+```pycon
+>>> import jaxmore.loop_strategies as lstrat
+>>> per_element = DiffEqSolver(dfx.Dopri5(), loop_strategy=lstrat.VMap,
+...     stepsize_controller=dfx.PIDController(rtol=1e-5, atol=1e-5))
+>>> y0 = jnp.ones((4, 3))  # 4 elements, each a 3-vector
+>>> soln = per_element(term, t0=0, t1=3, dt0=0.1, y0=y0, y0_core_ndim=1,
+...                    saveat=dfx.SaveAt(ts=[0.0, 1.0, 2.0, 3.0]))
+>>> soln.ys.shape  # (batch, time, element)
+(4, 4, 3)
+
+```
+
 ### `fixed_steps`
 
 `fixed_steps(t0, dt, n_steps)` returns the `t0`, `t1`, `diffrax.StepTo`

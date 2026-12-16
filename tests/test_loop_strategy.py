@@ -86,6 +86,12 @@ def test_batch_shape_per_leaf_core_ndim():
     assert batching.core_ndims(y0, 1) == (1, 1)
 
 
+def test_core_ndim_too_large_raises():
+    """A core ndim larger than a leaf's ndim is an error, not a wrong batch."""
+    with pytest.raises(ValueError, match="y0_core_ndim=2"):
+        batching.batch_shape(0.0, 1.0, jnp.ones(3), 2)
+
+
 def test_without_core_ndim_unchanged():
     """Without ``y0_core_ndim`` a call is exactly `diffrax.diffeqsolve`."""
     solver = DiffEqSolver(dfx.Dopri5())

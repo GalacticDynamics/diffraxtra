@@ -30,7 +30,7 @@
     "equinox>=0.13.1",
     "jax>=0.7.2",
     "jaxmore>=0.5",
-    "jaxtyping>=0.2.35",
+    "jaxtyping>=0.3.7",
     "plum-dispatch>=2.5.7",
     "typing_extensions>=4.12.2",
 ]

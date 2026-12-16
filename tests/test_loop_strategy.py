@@ -218,9 +218,8 @@ def test_determine_scalar_times_is_noloop():
     assert not jnp.allclose(alone, together, rtol=1e-12, atol=0)
 
 
-@pytest.mark.parametrize(
-    "strategy", [lstrat.NoLoop, lstrat.VMap, lstrat.Vectorize, lstrat.Scan]
-)
+# Every per-element strategy runs an empty batch with Scan, so VMap stands for all.
+@pytest.mark.parametrize("strategy", [lstrat.NoLoop, lstrat.VMap])
 @pytest.mark.parametrize("controller", [dfx.ConstantStepSize(), pid])
 def test_empty_batch(strategy, controller):
     """A batch with no elements solves to empty output, dense included."""

@@ -216,9 +216,12 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
         if isinstance(stepsize_controller, dfx.ConstantStepSize):
             # diffrax counts the steps of ConstantStepSize like this.
             n = jnp.ceil((t1 - t0) / eqxi.nextafter(dt0))
+            # diffrax does not snap a first step to t1, so one step that stops
+            # short of t1 is followed by a second, tiny one.
+            short = (n == 1) & ((t0 + dt0 - t1) * jnp.sign(dt0) < 0)
             y = eqx.error_if(
                 init_state.y,
-                n != max_steps,
+                (n != max_steps) | short,
                 "ScanAdjoint with diffrax.ConstantStepSize needs max_steps to be the "
                 "number of steps diffrax takes, ceil((t1 - t0) / dt0) up to "
                 "rounding in dt0. diffraxtra.fixed_steps makes a diffrax.StepTo "
@@ -295,14 +298,16 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                         i = ts_index[j]
                         t = sub.ts[jnp.minimum(i, last)]
                         pred = (i <= last) & (t <= tnext)
-                        cands.append((pred, t, sub.fn(t, interp.evaluate(t), args)))
+                        y_t = interp.evaluate(t)
+                        cands.append((pred, t, _fn_if(pred, sub.fn, t, y_t, args)))
                         ts_index[j] = i + pred
                     # A third save time in this step would be saved late.
                     i = ts_index[j]
                     bad = bad | ((i <= last) & (sub.ts[jnp.minimum(i, last)] <= tnext))
                 if sub.steps and not at_end[j]:
                     pred = (k + 1) % sub.steps == 0
-                    cands.append((pred, tnext, _fn_if(pred, sub.fn, tnext, y1, args)))
+                    t = tprev_new
+                    cands.append((pred, t, _fn_if(pred, sub.fn, t, y1, args)))
                 rows.append(
                     jax.tree.map(lambda *x: jnp.stack(x), *cands) if cands else None
                 )

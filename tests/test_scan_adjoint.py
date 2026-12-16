@@ -317,11 +317,13 @@ def test_solver_failure_propagates():
         f(ScanAdjoint(), throw=True)
 
 
+# Block size 2 saves `steps=True` every step rather than at block ends.
+@pytest.mark.parametrize("every", [None, 2])
 @pytest.mark.parametrize("n", [1, 10])
 @pytest.mark.parametrize(
     "saveat", [dfx.SaveAt(t1=True), dfx.SaveAt(steps=True)], ids=["t1", "steps"]
 )
-def test_t1_derivative_with_separate_grid(saveat, n):
+def test_t1_derivative_with_separate_grid(saveat, n, every):
     """Derivatives in ``t1`` and the grid's end split as diffrax splits them."""
 
     def f(t1, end, adjoint):
@@ -336,7 +338,7 @@ def test_t1_derivative_with_separate_grid(saveat, n):
     grad = jax.grad(f, argnums=(0, 1))
     expected = grad(1.0, 1.0, dfx.DirectAdjoint())
     assert expected[0] != 0
-    np.testing.assert_allclose(grad(1.0, 1.0, ScanAdjoint()), expected, rtol=1e-12)
+    np.testing.assert_allclose(grad(1.0, 1.0, ScanAdjoint(every)), expected, rtol=1e-12)
 
 
 # Block size 2 (the default here) saves at block ends; 3 saves every step.
@@ -356,6 +358,37 @@ def test_fn_runs_only_when_saving(every):
     expected = jax.grad(f)(0.5, dfx.DirectAdjoint())
     assert jnp.isfinite(expected)
     assert jax.grad(f)(0.5, ScanAdjoint(every)) == expected
+
+
+def test_ts_fn_runs_only_when_saving():
+    """``SaveAt(ts=..., fn=...)`` skips save times that are not due yet."""
+    # The first step's interpolant reaches y < 0 at t=10, where sqrt has no
+    # gradient.
+    saveat = dfx.SaveAt(ts=jnp.array([0.0, 10.0]), fn=lambda _t, y, _a: jnp.sqrt(y))
+
+    def f(y0, adjoint):
+        soln = dfx.diffeqsolve(
+            dfx.ODETerm(decay), dfx.Euler(), 0.0, 10.0, None, y0, args=1.0,
+            stepsize_controller=dfx.StepTo(jnp.linspace(0.0, 10.0, 21)),
+            saveat=saveat,
+            max_steps=20, adjoint=adjoint,
+        )  # fmt: skip
+        return jnp.sum(soln.ys)
+
+    expected = jax.grad(f)(1.0, dfx.DirectAdjoint())
+    assert jnp.isfinite(expected)
+    assert jax.grad(f)(1.0, ScanAdjoint()) == expected
+
+
+def test_one_constant_step_short_of_t1_raises():
+    """Diffrax takes two steps here, while ``ceil((t1 - t0) / dt0)`` is 1."""
+    dt0 = float(np.nextafter(1.0, 0.0))
+    for max_steps in (1, 2):
+        with pytest.raises(Exception, match="ConstantStepSize"):
+            dfx.diffeqsolve(
+                dfx.ODETerm(decay), dfx.Euler(), 0.0, 1.0, dt0, 1.0, args=1.0,
+                max_steps=max_steps, adjoint=ScanAdjoint(), throw=False,
+            )  # fmt: skip
 
 
 def test_integer_grid():

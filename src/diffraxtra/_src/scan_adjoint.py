@@ -40,7 +40,7 @@ def _write(save_state: Any, pred: Any, t: Any, y: Any) -> Any:
     )
 
 
-class ScanAdjoint(dfx.AbstractAdjoint):  # type: ignore[misc]
+class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-methods
     """Run a fixed-step solve as a block-checkpointed `jax.lax.scan`.
 
     Pass it as ``adjoint=ScanAdjoint()`` to `diffrax.diffeqsolve` or to any
@@ -59,6 +59,55 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # type: ignore[misc]
     This relies on diffrax's private loop state, so diffraxtra pins the diffrax
     versions it is tested with.
 
+    Examples
+    --------
+    >>> import jax
+    >>> import jax.numpy as jnp
+    >>> import diffrax as dfx
+    >>> from diffraxtra import DiffEqSolver, ScanAdjoint, fixed_steps
+
+    Solve ``dy/dt = -a y`` in 100 steps of Heun's method on a
+    `diffrax.StepTo` grid from `diffraxtra.fixed_steps`.
+
+    >>> term = dfx.ODETerm(lambda t, y, a: -a * y)
+    >>> t0, t1, stepto, max_steps = fixed_steps(0.0, 0.01, 100)
+    >>> def y1(a, adjoint=ScanAdjoint()):
+    ...     soln = dfx.diffeqsolve(term, dfx.Heun(), t0, t1, None, 1.0, args=a,
+    ...                            stepsize_controller=stepto,
+    ...                            max_steps=max_steps, adjoint=adjoint)
+    ...     return soln.ys[-1]
+    >>> y1(2.0).round(3)
+    Array(0.135, dtype=float64)
+
+    ``y(1) = exp(-a)``, so its second derivative in ``a`` is ``exp(-a)`` too.
+    `jax.hessian` is forward mode over reverse mode, and agrees with
+    `diffrax.DirectAdjoint`.
+
+    >>> jax.hessian(y1)(2.0).round(3)
+    Array(0.135, dtype=float64...)
+    >>> bool(jnp.allclose(jax.hessian(y1)(2.0),
+    ...                   jax.hessian(lambda a: y1(a, dfx.DirectAdjoint()))(2.0)))
+    True
+
+    `diffraxtra.DiffEqSolver` takes it as ``adjoint`` and sets ``max_steps``
+    from the grid.
+
+    >>> solver = DiffEqSolver(dfx.Heun(), stepsize_controller=stepto,
+    ...                       adjoint=ScanAdjoint())
+    >>> solver(term, t0, t1, None, 1.0, args=2.0).ys.round(3)
+    Array([0.135], dtype=float64)
+
+    It takes exactly ``max_steps`` steps, so a different count raises.
+
+    >>> dfx.diffeqsolve(term, dfx.Heun(), t0, t1, None, 1.0, args=2.0,
+    ...                 stepsize_controller=stepto, max_steps=50,
+    ...                 adjoint=ScanAdjoint())
+    Traceback (most recent call last):
+    ...
+    ValueError: ScanAdjoint takes exactly max_steps steps, so with diffrax.StepTo
+    max_steps must be len(ts) - 1 = 100, got 50.
+    ...
+
     """
 
     #: Steps per checkpointed block of the scan. Reverse mode stores the state
@@ -71,11 +120,11 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # type: ignore[misc]
             msg = f"checkpoint_every must be at least 1, got {self.checkpoint_every}"
             raise ValueError(msg)
 
-    def loop(  # type: ignore[override]  # noqa: C901
+    def loop(  # noqa: C901  # pylint: disable=too-many-arguments,too-many-locals,too-many-statements
         self,
         *,
-        solver: dfx.AbstractSolver,
-        stepsize_controller: dfx.AbstractStepSizeController,
+        solver: Any,
+        stepsize_controller: Any,
         event: dfx.Event | None,
         saveat: dfx.SaveAt,
         t0: Any,
@@ -88,7 +137,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # type: ignore[misc]
         throw: bool,
         passed_solver_state: bool,
         passed_controller_state: bool,
-        progress_meter: dfx.AbstractProgressMeter,
+        progress_meter: Any,
     ) -> Any:
         """Run the solve. Called by `diffrax.diffeqsolve`."""
         del throw, passed_solver_state, passed_controller_state
@@ -151,7 +200,9 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # type: ignore[misc]
         n_steps = max_steps
         block_size = self.checkpoint_every or math.isqrt(n_steps - 1) + 1
 
-        def step(carry: tuple[Any, ...], k: jax.Array) -> tuple[tuple[Any, ...], None]:
+        def step(  # pylint: disable=too-many-locals
+            carry: tuple[Any, ...], k: jax.Array
+        ) -> tuple[tuple[Any, ...], None]:
             y0, tprev, tnext, solver_state, controller_state, result, saves, bad = carry
             # End exactly at t1, whatever rounding the controller's times have.
             tnext = jnp.where(k == n_steps - 1, t1, tnext)
@@ -210,16 +261,16 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # type: ignore[misc]
                 jnp.asarray(False),  # noqa: FBT003
             )
             ks = jnp.arange(n_steps)
-            n_blocks, rest = divmod(n_steps, block_size)
+            n_blocks, remainder = divmod(n_steps, block_size)
             split = n_blocks * block_size
-            carry, _ = jax.lax.scan(block, carry, ks[:split].reshape(n_blocks, -1))
-            if rest:
+            carry, _ = jax.lax.scan(
+                block, carry, ks[:split].reshape(n_blocks, block_size)
+            )
+            if remainder:
                 carry, _ = block(carry, ks[split:])
-            *carry, bad = carry
-            carry[0] = eqx.error_if(
-                carry[0],
-                bad,
-                f"{name} saves at most one of SaveAt(ts=...) in each step.",
+            y, *rest, bad = carry
+            y = eqx.error_if(
+                y, bad, f"{name} saves at most one of SaveAt(ts=...) in each step."
             )
             return eqx.tree_at(
                 lambda s: (
@@ -234,7 +285,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # type: ignore[misc]
                     s.num_accepted_steps,
                 ),
                 state,
-                (*carry, n_steps, n_steps),
+                (y, *rest, n_steps, n_steps),
                 is_leaf=_is_none,
             )
 

@@ -4,41 +4,305 @@ import diffrax as dfx
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
-from diffraxtra import ScanAdjoint, fixed_steps
+from diffraxtra import DiffEqSolver, ScanAdjoint, fixed_steps
 
-
-def decay(t, y, _args):
-    """Relax towards a sine."""
-    return -y + jnp.sin(t)
+N, DT = 7, 0.1
 
 
-def solve(adjoint, y0=1.0, *, saveat=None, solver=None, n=7):
-    """Solve `decay` on a `fixed_steps` grid."""
-    t0, t1, stepto, max_steps = fixed_steps(0.0, 0.1, n)
+def decay(t, y, a):
+    """Relax towards a sine at rate ``a``."""
+    return -a * y + jnp.sin(t)
+
+
+def problem(solver, y0):
+    """Make the terms and initial state: an oscillator for the two-term solver."""
+    if isinstance(solver, dfx.SemiImplicitEuler):
+        terms = (dfx.ODETerm(lambda _t, p, _a: p), dfx.ODETerm(lambda _t, q, a: -a * q))
+        return terms, (y0, 0.5 * y0)
+    return dfx.ODETerm(decay), y0
+
+
+def grid(controller, backward, n):
+    """``(t0, t1, dt0, stepsize_controller, ts)``, ``ts`` being the grid."""
+    t0, dt = (n * DT, -DT) if backward else (0.0, DT)
+    if controller == "stepto":
+        t0, t1, stepto, _ = fixed_steps(t0, dt, n)
+        return t0, t1, None, stepto, stepto.ts
+    ts = t0 + dt * jnp.arange(n + 1)
+    return t0, ts[-1], dt, dfx.ConstantStepSize(), ts
+
+
+def make_saveat(kind, ts):
+    """Make each `diffrax.SaveAt` variant, with ``ts`` the step grid."""
+    on_grid = ts[jnp.array([0, 2, 3, N])]
+    off_grid = ts[0] + (ts[1] - ts[0]) * jnp.array([0.5, 2.25, 6.9])
+    square = lambda _t, y, _a: jax.tree.map(jnp.square, y)  # noqa: E731
+    return {
+        "t1": dfx.SaveAt(t1=True),
+        "t0_t1": dfx.SaveAt(t0=True, t1=True),
+        "ts_on_grid": dfx.SaveAt(ts=on_grid),
+        "ts_off_grid": dfx.SaveAt(ts=off_grid),
+        "all": dfx.SaveAt(t0=True, t1=True, ts=off_grid),
+        "steps": dfx.SaveAt(steps=True),
+        "fn": dfx.SaveAt(ts=on_grid, fn=square),
+        "subs": dfx.SaveAt(
+            subs=[
+                dfx.SubSaveAt(t1=True),
+                dfx.SubSaveAt(ts=off_grid, fn=square),
+                dfx.SubSaveAt(steps=True),
+            ]
+        ),
+    }[kind]
+
+
+def solve(
+    adjoint,
+    a=1.3,
+    y0=1.0,
+    *,
+    solver=None,
+    controller="stepto",
+    saveat="t1",
+    backward=False,
+    n=N,
+):
+    """Solve on a grid of ``n`` fixed steps."""
+    solver = solver or dfx.Euler()
+    t0, t1, dt0, stepsize_controller, ts = grid(controller, backward, n)
+    terms, y0 = problem(solver, jnp.asarray(y0))
     return dfx.diffeqsolve(
-        dfx.ODETerm(decay),
-        solver or dfx.Euler(),
+        terms,
+        solver,
         t0,
         t1,
-        None,
+        dt0,
         y0,
-        stepsize_controller=stepto,
-        max_steps=max_steps,
-        saveat=saveat or dfx.SaveAt(t1=True),
+        args=a,
+        stepsize_controller=stepsize_controller,
+        max_steps=n,
+        saveat=make_saveat(saveat, ts),
         adjoint=adjoint,
     )
 
 
 def assert_same(a, b):
     """Check two solutions are identical."""
-    np.testing.assert_array_equal(a.ts, b.ts)
+    jax.tree.map(np.testing.assert_array_equal, a.ts, b.ts)
     jax.tree.map(np.testing.assert_array_equal, a.ys, b.ys)
     for k in ("num_steps", "num_accepted_steps", "num_rejected_steps", "max_steps"):
         np.testing.assert_array_equal(a.stats[k], b.stats[k])
-    assert a.result == b.result
+    assert jnp.all(a.result == b.result)
 
 
-def test_matches_direct():
-    """Values, times and stats equal DirectAdjoint's."""
-    assert_same(solve(ScanAdjoint()), solve(dfx.DirectAdjoint()))
+SOLVERS = [dfx.Euler(), dfx.Heun(), dfx.Tsit5(), dfx.Dopri5(), dfx.SemiImplicitEuler()]
+SOLVER_IDS = [type(s).__name__ for s in SOLVERS]
+SAVEATS = ["t1", "t0_t1", "ts_on_grid", "ts_off_grid", "all", "steps", "fn", "subs"]
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+@pytest.mark.parametrize("controller", ["stepto", "constant"])
+@pytest.mark.parametrize("backward", [False, True], ids=["forward", "backward"])
+def test_matches_direct(solver, controller, backward):
+    """Values, times and stats equal DirectAdjoint's for every solver."""
+    kw = {"solver": solver, "controller": controller, "backward": backward}
+    assert_same(
+        solve(ScanAdjoint(), saveat="all", **kw),
+        solve(dfx.DirectAdjoint(), saveat="all", **kw),
+    )
+
+
+@pytest.mark.parametrize("saveat", SAVEATS)
+@pytest.mark.parametrize("controller", ["stepto", "constant"])
+@pytest.mark.parametrize("backward", [False, True], ids=["forward", "backward"])
+def test_saveat(saveat, controller, backward):
+    """Every supported `diffrax.SaveAt` saves what DirectAdjoint saves."""
+    kw = {"saveat": saveat, "controller": controller, "backward": backward}
+    assert_same(solve(ScanAdjoint(), **kw), solve(dfx.DirectAdjoint(), **kw))
+
+
+def loss(adjoint, solver, controller="stepto"):
+    """Make a scalar of the saved states, as a function of ``(a, y0)``."""
+
+    def f(w):
+        soln = solve(adjoint, *w, solver=solver, controller=controller, saveat="all")
+        return sum(jnp.sum(jnp.sin(y)) for y in jax.tree.leaves(soln.ys))
+
+    return f
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+def test_derivatives(solver):
+    """``grad``, ``jvp`` and ``jacfwd(jacrev)`` agree with DirectAdjoint."""
+    w = jnp.array([1.3, 0.8])
+    f, g = loss(ScanAdjoint(), solver), loss(dfx.DirectAdjoint(), solver)
+    close = lambda x, y: np.testing.assert_allclose(x, y, rtol=1e-12, atol=1e-14)  # noqa: E731
+    close(jax.grad(f)(w), jax.grad(g)(w))
+    v = jnp.array([0.3, -1.0])
+    jax.tree.map(close, jax.jvp(f, (w,), (v,)), jax.jvp(g, (w,), (v,)))
+    close(jax.jacfwd(jax.jacrev(f))(w), jax.jacfwd(jax.jacrev(g))(w))
+
+
+@pytest.mark.parametrize("n", [1, 2, N, 20])
+@pytest.mark.parametrize("every", [None, 1, 3, 7, 50])
+def test_block_sizes(n, every):
+    """Any block size, divisible or not, gives the same values and gradients."""
+    kw = {"saveat": "t0_t1", "n": n}
+    assert_same(solve(ScanAdjoint(every), **kw), solve(dfx.DirectAdjoint(), **kw))
+    grad = lambda adj: jax.grad(lambda a: solve(adj, a, **kw).ys[-1])(1.3)  # noqa: E731
+    np.testing.assert_allclose(
+        grad(ScanAdjoint(every)), grad(dfx.DirectAdjoint()), rtol=1e-13
+    )
+
+
+def test_vmap():
+    """Batched initial states and batched grids, as with ``jax.vmap``."""
+
+    def f(adjoint, t0, y0):
+        t0, t1, stepto, n = fixed_steps(t0, DT, N)
+        saveat = dfx.SaveAt(t1=True, ts=stepto.ts[jnp.array([2, 5])])
+        return dfx.diffeqsolve(
+            dfx.ODETerm(decay), dfx.Tsit5(), t0, t1, None, y0, args=1.3,
+            stepsize_controller=stepto, max_steps=n, saveat=saveat, adjoint=adjoint,
+        )  # fmt: skip
+
+    t0s, y0s = jnp.array([0.0, 0.5, 1.0]), jnp.array([1.0, 2.0, 3.0])
+    for t0, y0 in [(0.0, y0s), (t0s, 1.0), (t0s, y0s)]:
+        in_axes = (None, *(0 if jnp.ndim(x) else None for x in (t0, y0)))
+        batched = jax.vmap(f, in_axes=in_axes)
+        assert_same(
+            batched(ScanAdjoint(), t0, y0), batched(dfx.DirectAdjoint(), t0, y0)
+        )
+
+
+def test_constant_step_size_ends_at_t1():
+    """20,000 constant steps end exactly at ``t1``, whatever the rounding."""
+    n, dt = 20_000, 5e-3
+    soln = dfx.diffeqsolve(
+        dfx.ODETerm(decay), dfx.Euler(), 0.0, n * dt, dt, 1.0, args=1.3,
+        max_steps=n, adjoint=ScanAdjoint(),
+    )  # fmt: skip
+    assert soln.ts[-1] == n * dt
+    assert soln.stats["num_steps"] == n
+    assert soln.result == dfx.RESULTS.successful
+
+
+def test_sde():
+    """An SDE on a `diffrax.VirtualBrownianTree` matches DirectAdjoint."""
+    t0, t1, stepto, n = fixed_steps(0.0, DT, N)
+    bm = dfx.VirtualBrownianTree(t0, t1, tol=1e-3, shape=(), key=jax.random.key(0))
+
+    def f(adjoint, a):
+        terms = dfx.MultiTerm(
+            dfx.ODETerm(decay), dfx.ControlTerm(lambda _t, y, _a: 0.1 * y, bm)
+        )
+        return dfx.diffeqsolve(
+            terms, dfx.Euler(), t0, t1, None, 1.0, args=a, stepsize_controller=stepto,
+            max_steps=n, saveat=dfx.SaveAt(t0=True, t1=True), adjoint=adjoint,
+        )  # fmt: skip
+
+    assert_same(f(ScanAdjoint(), 1.3), f(dfx.DirectAdjoint(), 1.3))
+    grad = lambda adj: jax.grad(lambda a: f(adj, a).ys[-1])(1.3)  # noqa: E731
+    np.testing.assert_allclose(grad(ScanAdjoint()), grad(dfx.DirectAdjoint()))
+
+
+def test_diffeqsolver():
+    """`DiffEqSolver` takes it as ``adjoint``, with ``max_steps`` from `StepTo`."""
+    t0, t1, stepto, _ = fixed_steps(0.0, DT, N)
+    soln = DiffEqSolver(dfx.Tsit5(), stepsize_controller=stepto, adjoint=ScanAdjoint())(
+        dfx.ODETerm(decay), t0, t1, None, 1.0, args=1.3
+    )
+    expected = solve(dfx.DirectAdjoint(), solver=dfx.Tsit5())
+    assert_same(soln, expected)
+
+
+def _solve_with(**kw):
+    """Solve `decay` with `ScanAdjoint`, overriding `diffeqsolve` arguments."""
+    t0, t1, stepto, n = fixed_steps(0.0, DT, N)
+    kw = {
+        "stepsize_controller": stepto,
+        "max_steps": n,
+        "dt0": None,
+        "t1": t1,
+        "adjoint": ScanAdjoint(),
+    } | kw
+    return dfx.diffeqsolve(dfx.ODETerm(decay), dfx.Euler(), t0, y0=1.0, args=1.3, **kw)
+
+
+@pytest.mark.parametrize(
+    ("kw", "error", "match"),
+    [
+        (
+            {"stepsize_controller": dfx.PIDController(rtol=1e-3, atol=1e-3), "dt0": DT},
+            TypeError,
+            "needs fixed steps",
+        ),
+        ({"max_steps": None}, ValueError, "not None"),
+        ({"max_steps": N + 1}, ValueError, "len\\(ts\\) - 1 = 7, got 8"),
+        (
+            {"event": dfx.Event(lambda t, _y, _a, **_kw: t > 0.3)},
+            ValueError,
+            "events",
+        ),
+        ({"saveat": dfx.SaveAt(dense=True)}, ValueError, "dense"),
+        ({"progress_meter": dfx.TextProgressMeter()}, TypeError, "progress meters"),
+        ({"made_jump": True}, ValueError, "made_jump"),
+    ],
+    ids=[
+        "adaptive",
+        "max_steps_none",
+        "stepto_length",
+        "event",
+        "dense",
+        "meter",
+        "jump",
+    ],
+)
+def test_raises(kw, error, match):
+    """Unsupported requests raise before the solve runs."""
+    with pytest.raises(error, match=match):
+        _solve_with(**kw)
+
+
+def test_checkpoint_every_positive():
+    """A block needs at least one step."""
+    with pytest.raises(ValueError, match="at least 1, got 0"):
+        ScanAdjoint(0)
+
+
+@pytest.mark.parametrize("max_steps", [N - 1, N + 1])
+def test_constant_step_size_wrong_count_raises(max_steps):
+    """With `ConstantStepSize`, ``max_steps`` must be the number of steps."""
+    with pytest.raises(Exception, match="ceil"):
+        _solve_with(
+            stepsize_controller=dfx.ConstantStepSize(), dt0=DT, max_steps=max_steps
+        )
+
+
+def test_two_ts_in_one_step_raises():
+    """Two save times inside one step would save the second one late."""
+    saveat = dfx.SaveAt(ts=jnp.array([0.12, 0.15, 0.5]))
+    with pytest.raises(Exception, match="at most one"):
+        _solve_with(saveat=saveat)
+
+
+def test_solver_failure_propagates():
+    """A failed root find sets ``result``, so ``throw=True`` raises."""
+    solver = dfx.ImplicitEuler(
+        root_finder=dfx.VeryChord(rtol=1e-12, atol=1e-12), root_find_max_steps=1
+    )
+    stiff = dfx.ODETerm(lambda _t, y, _a: -1e3 * y**3)
+    t0, t1, stepto, n = fixed_steps(0.0, DT, N)
+
+    def f(adjoint, throw=False):  # noqa: FBT002
+        return dfx.diffeqsolve(
+            stiff, solver, t0, t1, None, 1.0, stepsize_controller=stepto,
+            max_steps=n, adjoint=adjoint, throw=throw,
+        )  # fmt: skip
+
+    expected = f(dfx.DirectAdjoint())
+    assert expected.result != dfx.RESULTS.successful
+    assert f(ScanAdjoint()).result == expected.result
+    with pytest.raises(Exception, match="nonlinear solve"):
+        f(ScanAdjoint(), throw=True)

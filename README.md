@@ -236,12 +236,13 @@ Array(0.05, dtype=float64...)
 itself for a `diffrax.StepTo` grid. The `ScanAdjoint` docstring lists what it
 supports and what raises an error.
 
-The saves you ask for set much of the speed. Saving only `t0` and `t1` adds no
-work to the steps. To save at grid points, use `SaveAt(steps=k)`: each
-checkpointed block then saves once, at its end, and by default `ScanAdjoint`
-picks a block size that divides `k`. `SaveAt(ts=...)` is the slowest, because
-every step evaluates its interpolant at the next two save times. Keep it for
-times off the grid.
+The saves you ask for change how much work each step does. Saving only `t0` and
+`t1` adds none. To save at grid points, use `SaveAt(steps=k)`. When the
+checkpoint block size divides `k`, those saves are made at block ends and the
+steps do no extra work. By default `ScanAdjoint` picks such a block size when
+`k` has a divisor near `sqrt(max_steps)`. `SaveAt(ts=...)` does the most work,
+because every step evaluates its interpolant at the next two save times. Keep it
+for times off the grid.
 
 ```pycon
 >>> soln = solver(term, t0, t1, None, 1.0, saveat=dfx.SaveAt(t0=True, steps=10))
@@ -250,8 +251,8 @@ Array([0., 1., 2., 3.], dtype=float64)
 
 ```
 
-`ScanAdjoint` is faster than `diffrax.DirectAdjoint` under reverse mode and
-`jax.hessian`. A solve that only runs forward can be slower. Next to a
+`ScanAdjoint` is usually faster than `diffrax.DirectAdjoint` under reverse mode
+and `jax.hessian`. A solve that only runs forward can be slower. Next to a
 hand-written `jax.lax.scan` over the solver's `step`, it also runs diffrax's
 step size controller and state bookkeeping each step, which shows most when the
 vector field is cheap.

@@ -93,32 +93,30 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
 
     Notes
     -----
-    The saves you ask for set most of the cost inside the loop.
+    The saves you ask for change how much work each step does.
 
     - ``t0`` and ``t1`` add no work to the steps.
-    - ``SaveAt(steps=k)``, without ``ts``, saves once per checkpointed block,
-      at the block's end, when the block size divides ``k``. By default the
-      block size is the largest divisor of ``k`` up to
-      ``ceil(sqrt(max_steps))``, if that divisor is at least half of it. With
+    - ``SaveAt(steps=k)``, without ``ts``, adds no work to the steps when the
+      block size divides ``k``. The save is then made at the end of each
+      block that ends on a multiple of ``k``. By default the block size is the
+      largest divisor of ``k`` up to ``ceil(sqrt(max_steps))`` if that divisor
+      is at least half of it, and ``ceil(sqrt(max_steps))`` otherwise. With
       several ``steps`` saves the default uses the greatest common divisor of
-      their ``k``, so ``steps=True`` in one leaves it at
-      ``ceil(sqrt(max_steps))``. If you set
-      ``checkpoint_every``, pick a divisor of ``k`` yourself. Otherwise
-      every step computes a candidate save, and each block writes the ones
-      that fall due.
-    - ``SaveAt(ts=...)`` costs the most. Every step evaluates its interpolant
-      at the next two save times, whether or not they fall in that step.
+      their ``k``. If you set ``checkpoint_every``, pick a divisor of ``k``
+      yourself. When the block size does not divide ``k``, every step
+      computes a candidate save, and each block writes the ones that fall due.
+    - ``SaveAt(ts=...)`` does the most work per step. Every step evaluates its
+      interpolant at the next two save times, whether or not they fall in
+      that step.
 
     So to save at grid points, use ``steps=k``, and keep ``ts`` for times off
     the grid.
 
     Reverse mode keeps the state at the start of each block, about
-    ``sqrt(max_steps)`` copies, and recomputes the steps inside the block. It
-    keeps the buffers of ``ts`` saves and per-step ``steps`` saves with each
-    copy. Block-end saves are kept once.
+    ``sqrt(max_steps)`` copies, and recomputes the steps inside the block.
 
-    Against `diffrax.DirectAdjoint`, the gain is in reverse mode and in
-    ``jax.hessian``; a solve that only runs forward can be slower. Against a
+    Against `diffrax.DirectAdjoint`, reverse mode and ``jax.hessian`` are
+    usually faster; a solve that only runs forward can be slower. Against a
     hand-written `jax.lax.scan` over the solver's ``step``, each step also runs
     diffrax's step size controller and state bookkeeping. That shows most when
     the vector field is cheap.
@@ -309,7 +307,6 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             carry = (y1, tprev_new, tnext_new, solver_state, controller_state, result)
             return (*carry, ts_index, bad), rows
 
-        # ponytail: ts and per-step saves ride in every block checkpoint; see Notes.
         @ft.partial(jax.checkpoint, prevent_cse=False)
         def block(carry: Any, ks: jax.Array) -> tuple[Any, list[Any]]:
             inner, saves = carry

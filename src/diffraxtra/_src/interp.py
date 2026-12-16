@@ -7,6 +7,7 @@ This is private API.
 __all__ = ["AbstractVectorizedDenseInterpolation", "VectorizedDenseInterpolation"]
 
 import functools as ft
+import math
 from collections.abc import Callable, Mapping
 from typing import Any, TypeAlias, cast, final
 from typing_extensions import override
@@ -341,7 +342,9 @@ class VectorizedDenseInterpolation(AbstractVectorizedDenseInterpolation):
 
         # Flatten the batch shape of the interpolation
         self.scalar_interpolation = jax.tree.map(
-            lambda x: x.reshape(-1, *x.shape[self.batch_ndim :]),
+            lambda x: x.reshape(
+                math.prod(x.shape[: self.batch_ndim]), *x.shape[self.batch_ndim :]
+            ),
             scalar_interpolation,
             is_leaf=eqx.is_array,
         )

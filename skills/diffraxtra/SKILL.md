@@ -141,8 +141,8 @@ error, from a later `evaluate`, not from the constructor.
 A `y0` of shape `(4, 3)` could be one 12-number state or four 3-vectors. diffrax
 can't tell, and neither can diffraxtra, so you say: `y0_core_ndim` is the number
 of trailing dims of each `y0` leaf that belong to one element (an int for every
-leaf, or a pytree of ints shaped like `y0`). The leading dims, broadcast with
-the shapes of `t0` and `t1`, are the batch.
+leaf, or a pytree of ints shaped like `y0` or a prefix of it). The leading dims,
+broadcast with the shapes of `t0` and `t1`, are the batch.
 
 The solver's `loop_strategy` field (from `jaxmore.loop_strategies`) then says
 how the batch is solved:
@@ -177,15 +177,14 @@ for strategy in (lstrat.NoLoop, lstrat.VMap, lstrat.Scan):
 
 Under a per-element strategy, `ts`, `t0` and `t1` stay per element,
 `(*batch, time)` and `(*batch,)`, when the save times can differ between
-elements: with batched `t0`/`t1`, an `event`, `SaveAt(steps=True)`, or
-`throw=False` (a failed element stops saving early). Under `NoLoop` they are
-always shared.
+elements: with batched `t0`/`t1`, an `event`, `SaveAt(steps=True)`,
+`throw=False` (a failed element stops saving early), or an empty batch (no
+element to copy them from). Under `NoLoop` they are always shared.
 
 Things to know:
 
 - **The field is the only way to choose.** For one call, use
-  `dataclasses.replace(solver, loop_strategy=lstrat.Scan)`. It is static, so
-  each strategy is its own compilation.
+  `dataclasses.replace(solver, loop_strategy=lstrat.Scan)`.
 - **Without `y0_core_ndim`, under `NoLoop` (or `Determine` with scalar times),
   nothing changes**: the call is `diffrax.diffeqsolve`, time-first, and
   `vectorize_interpolation` works as before. A declared batch always gets a
@@ -201,8 +200,12 @@ Things to know:
   them, so an element's error and cost depend on its batch-mates. Use a
   per-element strategy when that matters; `NoLoop` can be cheaper per element
   for large batches of similar problems.
-- Under `NoLoop` a `SubSaveAt(fn=...)` must keep the batch dims leading in its
-  output, because diffraxtra moves the time axis behind them.
+- **Under `NoLoop` your functions see the whole batch**; per element they see
+  one element. The vector field, an `Event`'s condition and a
+  `SubSaveAt(fn=...)` get `y` with the batch dims in front, so an event must
+  reduce to a scalar and `fn` must keep the batch dims leading in its output.
+  Saved solver and controller state, `made_jump` and `event_mask` are those of
+  the one solve, not per element.
 
 ## Three ways to get a vectorized interpolation
 

@@ -202,9 +202,10 @@ class AbstractDiffEqSolver(eqx.Module):
                 ``y0_core_ndim`` always does.
             y0_core_ndim: the number of trailing dims of each ``y0`` leaf that
                 belong to one element (an int for every leaf, or a pytree of
-                ints like ``y0``). The leading dims, broadcast with the shapes
-                of ``t0`` and ``t1``, are the batch. Giving it solves with
-                ``loop_strategy`` and returns the solution batch-first.
+                ints like ``y0`` or a prefix of it). The leading dims,
+                broadcast with the shapes of ``t0`` and ``t1``, are the batch.
+                Giving it solves with ``loop_strategy`` and returns the
+                solution batch-first.
 
         """
         # Parse `max_steps`, allowing for it to be overridden.

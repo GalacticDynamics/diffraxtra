@@ -23,8 +23,8 @@ from .interp import VectorizedDenseInterpolation
 def core_ndims(y0: PyTree[Any], y0_core_ndim: int | PyTree[int], /) -> PyTree[int]:
     """Give the core ndim of each leaf of ``y0``; one int applies to every leaf."""
     msg = (
-        "y0_core_ndim must be a Python int, or a pytree of Python ints with "
-        f"the structure of y0; got {y0_core_ndim!r}"
+        "y0_core_ndim must be a Python int, or a pytree of Python ints whose "
+        f"structure is a prefix of y0's; got {y0_core_ndim!r}"
     )
     try:
         core = jax.tree.broadcast(y0_core_ndim, y0)
@@ -84,6 +84,9 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
 
     core = core_ndims(y0, y0_core_ndim)
     batch = batch_shape(t0, t1, y0, core)
+    # `jax.vmap` of an adaptive solve can't reduce over zero elements.
+    if 0 in batch and strategy is not lstrat.NoLoop:
+        strategy = lstrat.Scan  # type: ignore[assignment]
 
     if strategy is lstrat.NoLoop:
         # Give every leaf the full batch, so every leaf comes back with it.

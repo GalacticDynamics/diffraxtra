@@ -113,24 +113,14 @@ all_strategies = pytest.mark.parametrize(
 
 
 @all_strategies
-def test_unbatched_leaf_broadcasts(strategy):
-    """A leaf with no batch dims still comes back with the whole batch."""
+def test_per_leaf_core_ndim(strategy):
+    """Each leaf keeps its own core dims; one with no batch gets the whole batch."""
     solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=strategy)
-    y0 = (jnp.ones((4, 3)), jnp.ones(3))
-    soln = solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=1)
-    assert soln.ys[0].shape == soln.ys[1].shape == (4, 5, 3)
-
-
-@all_strategies
-def test_per_leaf_core_ndim_solve(strategy):
-    """Each leaf keeps its own core dims behind the batch and time."""
-    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=strategy)
-    y0 = (jnp.ones((4, 3)), jnp.ones(4))
+    y0 = (jnp.ones((4, 3)), jnp.ones(3), jnp.ones(4))
     soln = solver(
-        term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=(1, 0)
+        term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=(1, 1, 0)
     )
-    assert soln.ys[0].shape == (4, 5, 3)
-    assert soln.ys[1].shape == (4, 5)
+    assert [y.shape for y in soln.ys] == [(4, 5, 3), (4, 5, 3), (4, 5)]
 
 
 # ==========================================================
@@ -227,20 +217,26 @@ def test_determine_scalar_times_is_noloop():
     assert not jnp.allclose(alone, together, rtol=1e-12, atol=0)
 
 
-@all_strategies
-def test_empty_batch(strategy):
-    """A batch with no elements solves to empty output."""
-    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=strategy)
+@pytest.mark.parametrize(
+    "strategy", [lstrat.NoLoop, lstrat.VMap, lstrat.Vectorize, lstrat.Scan]
+)
+@pytest.mark.parametrize("controller", [dfx.ConstantStepSize(), pid])
+def test_empty_batch(strategy, controller):
+    """A batch with no elements solves to empty output, dense included."""
+    solver = DiffEqSolver(
+        dfx.Dopri5(), stepsize_controller=controller, loop_strategy=strategy
+    )
     soln = solver(
         term,
         t0=0.0,
         t1=1.0,
         dt0=0.1,
         y0=jnp.ones((0, 3)),
-        saveat=saveat,
+        saveat=dfx.SaveAt(ts=ts, dense=True),
         y0_core_ndim=1,
     )
     assert soln.ys.shape == (0, 5, 3)
+    assert soln.evaluate(jnp.array([0.2, 0.7])).shape == (0, 2, 3)
 
 
 @per_element

@@ -139,13 +139,8 @@ class AbstractDiffEqSolver(eqx.Module):
     #: so you can override the `max_steps` argument when calling `DiffEqSolver`
     max_steps: eqx.AbstractVar[MaxStepsLike]
 
-    #: How to solve a batch: `~jaxmore.loop_strategies.NoLoop` solves it as one
-    #: system, with one step-size controller; ``VMap``, ``Vectorize`` and
-    #: ``Scan`` solve each element on its own; ``Determine`` does the latter
-    #: only when one solve is impossible (batched ``t0`` or ``t1``). This field
-    #: is the only way to choose; for one call, use
-    #: ``dataclasses.replace(solver, loop_strategy=...)``. A batch is declared
-    #: with the ``y0_core_ndim`` argument of the call.
+    #: How a batch declared with ``y0_core_ndim`` is solved, as a
+    #: `jaxmore.loop_strategies` tag. See `DiffEqSolver` for the choices.
     loop_strategy: type[lstrat.AbstractLoopStrategy] = eqx.field(
         default=lstrat.NoLoop, static=True
     )
@@ -225,6 +220,28 @@ class AbstractDiffEqSolver(eqx.Module):
         # Parse `event`, allowing for it to be overridden.
         event = self.event if event is MISSING else event
 
+        # Solve with `diffrax.diffeqsolve`, using the `DiffEqSolver`'s `solver`,
+        # `stepsize_controller` and `adjoint`.
+        solve = ft.partial(
+            dfx.diffeqsolve,
+            terms,
+            self.solver,
+            dt0=dt0,
+            args=args,
+            saveat=saveat,
+            stepsize_controller=self.stepsize_controller,
+            adjoint=self.adjoint,
+            event=event,
+            max_steps=max_steps,
+            throw=throw,
+            progress_meter=progress_meter,
+        )
+        state = {
+            "solver_state": solver_state,
+            "controller_state": controller_state,
+            "made_jump": made_jump,
+        }
+
         # A declared batch, a per-element strategy or batched times go through
         # the loop strategy.
         if (
@@ -234,45 +251,19 @@ class AbstractDiffEqSolver(eqx.Module):
             or jnp.ndim(t1) > 0
         ):
             return solve_batched(
-                self,
-                terms,
+                self.loop_strategy,
+                solve,
                 t0,
                 t1,
-                dt0,
                 y0,
-                args,
+                state,
                 y0_core_ndim=y0_core_ndim,
                 saveat=saveat,
                 event=event,
-                max_steps=max_steps,
                 throw=throw,
-                progress_meter=progress_meter,
-                solver_state=solver_state,
-                controller_state=controller_state,
-                made_jump=made_jump,
             )
 
-        # Solve with `diffrax.diffeqsolve`, using the `DiffEqSolver`'s `solver`,
-        # `stepsize_controller` and `adjoint`.
-        soln: dfx.Solution = dfx.diffeqsolve(
-            terms,
-            self.solver,
-            t0,
-            t1,
-            dt0,
-            y0,
-            args=args,
-            saveat=saveat,
-            stepsize_controller=self.stepsize_controller,
-            adjoint=self.adjoint,
-            event=event,
-            max_steps=max_steps,
-            throw=throw,
-            progress_meter=progress_meter,
-            solver_state=solver_state,
-            controller_state=controller_state,
-            made_jump=made_jump,
-        )
+        soln: dfx.Solution = solve(t0=t0, t1=t1, y0=y0, **state)
         # Optionally vectorize the interpolation.
         if vectorize_interpolation and soln.interpolation is not None:
             soln = VectorizedDenseInterpolation.apply_to_solution(soln)

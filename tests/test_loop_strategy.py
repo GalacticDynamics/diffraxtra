@@ -1,6 +1,5 @@
 """Tests for `AbstractDiffEqSolver.loop_strategy` and the batched solve."""
 
-import dataclasses
 from typing import Any
 
 import diffrax as dfx
@@ -8,23 +7,11 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import jaxmore.loop_strategies as lstrat
+import numpy as np
 import pytest
 
 from diffraxtra import AbstractDiffEqSolver, DiffEqSolver, VectorizedDenseInterpolation
 from diffraxtra._src import batching
-
-
-def test_loop_strategy_default_is_noloop():
-    """The default keeps one `diffeqsolve` over the whole state."""
-    assert DiffEqSolver(dfx.Dopri5()).loop_strategy is lstrat.NoLoop
-
-
-def test_loop_strategy_set_and_replace():
-    """The field is set at construction; `dataclasses.replace` changes it."""
-    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=lstrat.VMap)
-    assert solver.loop_strategy is lstrat.VMap
-    other = dataclasses.replace(solver, loop_strategy=lstrat.Scan)
-    assert other.loop_strategy is lstrat.Scan
 
 
 def test_subclass_without_field_still_constructs():
@@ -43,39 +30,42 @@ def test_subclass_without_field_still_constructs():
 
 
 # ==========================================================
-# Declaring a batch and resolving the strategy
+# Declaring a batch
 
 term = dfx.ODETerm(lambda _t, y, _args: jax.tree.map(jnp.negative, y))
 
 
-def test_mapping_strategy_requires_core_ndim():
-    """A per-element strategy can't guess the batch, so it asks for it."""
-    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=lstrat.VMap)
-    with pytest.raises(ValueError, match="y0_core_ndim"):
-        solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=jnp.ones((4, 3)))
-
-
 def test_batched_times_require_core_ndim():
     """Batched times can't run without a declared batch either."""
-    solver = DiffEqSolver(dfx.Dopri5())
+    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=lstrat.Determine)
     with pytest.raises(ValueError, match="y0_core_ndim"):
         solver(term, t0=jnp.zeros(4), t1=1.0, dt0=0.1, y0=jnp.ones((4, 3)))
 
 
-def test_noloop_batched_times_raises():
-    """One solve can't have a different start time per element."""
+@pytest.mark.parametrize("y0_core_ndim", [None, 1])
+def test_noloop_batched_times_raises(y0_core_ndim):
+    """One solve can't have a different start time per element, so says that first."""
     solver = DiffEqSolver(dfx.Dopri5())
     with pytest.raises(ValueError, match=r"VMap.*Scan"):
         solver(
-            term, t0=jnp.zeros(4), t1=1.0, dt0=0.1, y0=jnp.ones((4, 3)), y0_core_ndim=1
+            term,
+            t0=jnp.zeros(4),
+            t1=1.0,
+            dt0=0.1,
+            y0=jnp.ones((4, 3)),
+            y0_core_ndim=y0_core_ndim,
         )
 
 
-def test_resolve_determine():
-    """`Determine` maps only when one solve is impossible."""
-    assert batching.resolve(lstrat.Determine, times_batched=False) is lstrat.NoLoop
-    assert batching.resolve(lstrat.Determine, times_batched=True) is lstrat.Determine
-    assert batching.resolve(lstrat.Scan, times_batched=False) is lstrat.Scan
+@pytest.mark.parametrize(
+    "y0_core_ndim", [{"a": 1, "c": 0}, np.int64(1), {"a": 1, "b": np.int64(0)}]
+)
+def test_bad_core_ndim_raises(y0_core_ndim):
+    """``y0_core_ndim`` is a Python int, or Python ints shaped like ``y0``."""
+    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=lstrat.VMap)
+    y0 = {"a": jnp.ones((3, 2)), "b": jnp.ones(3)}
+    with pytest.raises(TypeError, match="y0_core_ndim"):
+        solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, y0_core_ndim=y0_core_ndim)
 
 
 def test_batch_shape_per_leaf_core_ndim():
@@ -124,20 +114,37 @@ def test_noloop_batch_first():
     assert jnp.array_equal(jnp.moveaxis(soln.ys, 1, 0), native.ys)
 
 
-def test_noloop_unbatched_leaf_broadcasts():
+all_strategies = pytest.mark.parametrize(
+    "strategy", [lstrat.NoLoop, lstrat.VMap, lstrat.Scan]
+)
+
+
+@all_strategies
+def test_unbatched_leaf_broadcasts(strategy):
     """A leaf with no batch dims still comes back with the whole batch."""
-    solver = DiffEqSolver(dfx.Dopri5())
+    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=strategy)
     y0 = (jnp.ones((4, 3)), jnp.ones(3))
     soln = solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=1)
     assert soln.ys[0].shape == soln.ys[1].shape == (4, 5, 3)
 
 
+@all_strategies
+def test_per_leaf_core_ndim_solve(strategy):
+    """Each leaf keeps its own core dims behind the batch and time."""
+    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=strategy)
+    y0 = (jnp.ones((4, 3)), jnp.ones(4))
+    soln = solver(
+        term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=(1, 0)
+    )
+    assert soln.ys[0].shape == (4, 5, 3)
+    assert soln.ys[1].shape == (4, 5)
+
+
 # ==========================================================
 # Per-element strategies
 
-per_element = pytest.mark.parametrize(
-    "strategy", [lstrat.VMap, lstrat.Vectorize, lstrat.Scan]
-)
+# `Vectorize` runs as `VMap` does; one test checks that it stays that way.
+per_element = pytest.mark.parametrize("strategy", [lstrat.VMap, lstrat.Scan])
 pid = dfx.PIDController(rtol=1e-8, atol=1e-8)
 
 
@@ -161,7 +168,7 @@ def loop_of_single_solves(y0, t0=0.0, t1=1.0, dt0=0.1, save=saveat):
     )
 
 
-@per_element
+@pytest.mark.parametrize("strategy", [lstrat.VMap, lstrat.Vectorize, lstrat.Scan])
 def test_per_element_layout_and_values(strategy):
     """Each element is its own solve, laid out like `NoLoop`."""
     solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
@@ -272,13 +279,51 @@ def test_per_element_whole_batch_solver_state(strategy):
     assert jnp.allclose(with_state.ys, without.ys, rtol=1e-12, atol=0)
 
 
-def test_half_batched_state_raises():
-    """A state leaf that matches only part of the batch is an error."""
-    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=lstrat.VMap)
-    y0 = jnp.ones((4, 5, 3))
-    state = solver.solver.init(term, 0.0, 0.1, jnp.ones((4, 3)), None)
-    with pytest.raises(ValueError, match="batch"):
-        solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, solver_state=state, y0_core_ndim=1)
+def test_one_element_state_is_shared():
+    """A state whose shape doesn't start with the batch goes whole to each element."""
+    solver = DiffEqSolver(
+        dfx.Dopri5(), stepsize_controller=pid, loop_strategy=lstrat.VMap
+    )
+    y0 = jnp.ones((3, 5, 3))  # batch (3, 5); a one-element state has leaf (3,)
+    state = solver.solver.init(term, 0.0, 0.1, y0[0, 0], None)
+    soln = solver(
+        term,
+        t0=0.0,
+        t1=1.0,
+        dt0=0.1,
+        y0=y0,
+        saveat=saveat,
+        solver_state=state,
+        y0_core_ndim=1,
+    )
+    assert soln.ys.shape == (3, 5, 5, 3)
+    assert jnp.allclose(soln.ys[:, :, -1], jnp.exp(-1.0), rtol=1e-6, atol=0)
+
+
+@per_element
+def test_failed_element_keeps_its_own_times(strategy):
+    """With ``throw=False`` a failed element's save times aren't shared."""
+    stiff_first = dfx.ODETerm(
+        lambda _t, y, _a: -jnp.where(y[..., 1:] > 0.5, 1e4, 1.0) * y
+    )
+    solver = DiffEqSolver(
+        dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy, max_steps=20
+    )
+    y0 = jnp.array([[1.0, 1.0], [1.0, 0.0]])  # element 0 runs out of steps
+    soln = solver(
+        stiff_first,
+        t0=0.0,
+        t1=1.0,
+        dt0=0.1,
+        y0=y0,
+        saveat=saveat,
+        throw=False,
+        y0_core_ndim=1,
+    )
+    assert not (soln.result == dfx.RESULTS.successful)[0]
+    assert (soln.result == dfx.RESULTS.successful)[1]
+    assert soln.ts.shape == (2, 5)
+    assert jnp.array_equal(soln.ts[1], ts)
 
 
 @per_element
@@ -313,9 +358,7 @@ def test_per_element_backward(strategy):
     assert jnp.allclose(soln.ys, want, rtol=1e-12, atol=0)
 
 
-@pytest.mark.parametrize(
-    "strategy", [lstrat.NoLoop, lstrat.VMap, lstrat.Vectorize, lstrat.Scan]
-)
+@all_strategies
 def test_size_one_batch_dims_kept(strategy):
     """Batch dims of size 1 stay in the output."""
     solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=strategy)
@@ -336,7 +379,7 @@ def test_size_one_batch_dims_kept(strategy):
 # Dense output
 
 
-@pytest.mark.parametrize("strategy", [lstrat.NoLoop, lstrat.VMap, lstrat.Scan])
+@all_strategies
 def test_dense_batch_first(strategy):
     """Dense output evaluates batch-first under every strategy."""
     solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)

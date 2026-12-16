@@ -171,16 +171,15 @@ for strategy in (lstrat.NoLoop, lstrat.VMap, lstrat.Scan):
     assert bsol.ys.shape == (4, 5, 3)  # (*batch, time, *core)
     assert bsol.ts.shape == (5,)  # one copy when every element saves at the same times
     assert bsol.stats["num_steps"].shape == (4,)  # per element; shared under NoLoop
-    assert bsol.evaluate(jnp.array([0.2, 0.7])).shape == (
-        4,
-        2,
-        3,
-    )  # (*batch, *t, *core)
+    dense = bsol.evaluate(jnp.array([0.2, 0.7]))
+    assert dense.shape == (4, 2, 3)  # (*batch, *t, *core)
 ```
 
-`ts`, `t0` and `t1` stay per element, `(*batch, time)` and `(*batch,)`, when the
-save times differ between elements: batched `t0`/`t1`, an `event`, or
-`SaveAt(steps=True)` under a per-element strategy.
+Under a per-element strategy, `ts`, `t0` and `t1` stay per element,
+`(*batch, time)` and `(*batch,)`, when the save times can differ between
+elements: with batched `t0`/`t1`, an `event`, `SaveAt(steps=True)`, or
+`throw=False` (a failed element stops saving early). Under `NoLoop` they are
+always shared.
 
 Things to know:
 
@@ -188,16 +187,17 @@ Things to know:
   `dataclasses.replace(solver, loop_strategy=lstrat.Scan)`. It is static, so
   each strategy is its own compilation.
 - **Without `y0_core_ndim` nothing changes**: the call is `diffrax.diffeqsolve`,
-  time-first. A per-element strategy, or batched `t0`/ `t1`, raises a
-  `ValueError` asking for it. `NoLoop` with batched times raises too.
+  time-first.
 - **Only `t0`, `t1`, `y0` and the state are mapped.** `args`, `dt0`, `saveat`,
   `event` and `max_steps` are shared by every element. A `solver_state`,
-  `controller_state` or `made_jump` leaf is split between the elements when the
-  batch is in front of its shape (as a state made for the whole batch has), and
-  shared otherwise.
+  `controller_state` or `made_jump` leaf is split between the elements when its
+  shape starts with the batch shape (as a state made for the whole batch does),
+  and passed whole to each element otherwise. A state made for one element whose
+  shape happens to start with the batch shape is split by mistake; make it for
+  the whole batch instead.
 - **`NoLoop` couples the elements.** A stiff element shrinks the steps of all of
   them, so an element's error and cost depend on its batch-mates. Use a
-  per-element strategy when that matters; `NoLoop` is often cheaper per element
+  per-element strategy when that matters; `NoLoop` can be cheaper per element
   for large batches of similar problems.
 - Under `NoLoop` a `SubSaveAt(fn=...)` must keep the batch dims leading in its
   output, because diffraxtra moves the time axis behind them.

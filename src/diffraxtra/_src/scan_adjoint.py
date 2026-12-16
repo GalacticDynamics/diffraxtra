@@ -62,18 +62,20 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     Pass it as ``adjoint=ScanAdjoint()`` to `diffrax.diffeqsolve` or to any
     `diffraxtra.AbstractDiffEqSolver`. It takes exactly ``max_steps`` steps
     and supports both reverse- and forward-mode autodiff, so ``jax.hessian``
-    works, like `diffrax.DirectAdjoint`, but faster. The values, saved times
-    and step counts equal `diffrax.DirectAdjoint`'s. (diffrax snaps step times
-    very close to ``t1`` to ``t1``; this does not, so a grid point a few ULPs
-    from ``t1`` can differ.)
+    works, like `diffrax.DirectAdjoint`. Under reverse mode it is usually
+    faster. The values, saved times and step counts equal
+    `diffrax.DirectAdjoint`'s. (diffrax snaps a step time within 100 ULPs of
+    ``t1`` to ``t1``. This does not, so on a grid with steps that small the
+    results near ``t1`` differ.)
 
     The step size controller must be `diffrax.StepTo`, with
     ``max_steps = len(ts) - 1``, or `diffrax.ConstantStepSize`, with
     ``max_steps = ceil((t1 - t0) / dt0)``, the number of steps diffrax takes.
     `diffrax.SaveAt` may ask for ``t0``, ``t1``, ``steps`` and ``ts``, with at
     most two of ``ts`` in each step. To save at grid points, ``steps=k`` is
-    faster than ``ts``, which interpolates. Events, dense output, progress
-    meters and ``made_jump`` raise an error.
+    faster than ``ts``, which interpolates. ``max_steps=None``, events, dense
+    output, progress meters, ``made_jump`` and a passed-in ``controller_state``
+    raise an error.
 
     A failed step, such as an implicit solver's root find, sets ``result`` as
     in diffrax, so ``throw=True`` raises. Unlike diffrax, the scan keeps

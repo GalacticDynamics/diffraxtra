@@ -219,7 +219,7 @@ Array([0.05], dtype=float64)
 
 `ScanAdjoint` runs a fixed-step solve as a block-checkpointed `jax.lax.scan`. It
 gives the same results as `diffrax.DirectAdjoint`, supports both autodiff modes,
-and runs faster.
+and is usually faster under reverse mode.
 
 ```pycon
 >>> import jax

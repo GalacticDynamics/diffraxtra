@@ -1,0 +1,256 @@
+"""Fixed-step solves as a `jax.lax.scan`.
+
+This module is private. See `diffraxtra` for the public API.
+
+"""
+
+__all__ = ["ScanAdjoint"]  # exported to Public API
+
+import functools as ft
+import math
+import operator
+from typing import Any
+
+import diffrax as dfx
+import equinox as eqx
+import equinox.internal as eqxi
+import jax
+import jax.numpy as jnp
+
+
+def _is_subsaveat(x: Any) -> bool:
+    return isinstance(x, dfx.SubSaveAt)
+
+
+def _is_none(x: Any) -> bool:
+    return x is None
+
+
+def _write(save_state: Any, pred: Any, t: Any, y: Any) -> Any:
+    # Write one row, so the buffers are never rewritten whole.
+    i = save_state.save_index
+
+    def put(buf: jax.Array, x: jax.Array) -> jax.Array:
+        return buf.at[i].set(jnp.where(pred, x, buf[i]))
+
+    return eqx.tree_at(
+        lambda s: (s.ts, s.ys, s.save_index),
+        save_state,
+        (put(save_state.ts, t), jax.tree.map(put, save_state.ys, y), i + pred),
+    )
+
+
+class ScanAdjoint(dfx.AbstractAdjoint):  # type: ignore[misc]
+    """Run a fixed-step solve as a block-checkpointed `jax.lax.scan`.
+
+    Pass it as ``adjoint=ScanAdjoint()`` to `diffrax.diffeqsolve` or to any
+    `diffraxtra.AbstractDiffEqSolver`. It takes exactly ``max_steps`` steps
+    and supports both reverse- and forward-mode autodiff, so ``jax.hessian``
+    works, like `diffrax.DirectAdjoint`, but faster. The values, saved times
+    and step counts equal `diffrax.DirectAdjoint`'s.
+
+    The step size controller must be `diffrax.StepTo`, with
+    ``max_steps = len(ts) - 1``, or `diffrax.ConstantStepSize`, with
+    ``max_steps = ceil((t1 - t0) / dt0)``. `diffraxtra.fixed_steps` builds the
+    `diffrax.StepTo` grid. `diffrax.SaveAt` may ask for ``t0``, ``t1``,
+    ``steps`` and ``ts``, with at most one of ``ts`` in each step. Events,
+    dense output, progress meters and ``made_jump`` raise an error.
+
+    This relies on diffrax's private loop state, so diffraxtra pins the diffrax
+    versions it is tested with.
+
+    """
+
+    #: Steps per checkpointed block of the scan. Reverse mode stores the state
+    #: at the start of each block and recomputes the steps inside it. ``None``
+    #: means ``ceil(sqrt(max_steps))``.
+    checkpoint_every: int | None = eqx.field(default=None, static=True)
+
+    def __check_init__(self) -> None:
+        if self.checkpoint_every is not None and self.checkpoint_every < 1:
+            msg = f"checkpoint_every must be at least 1, got {self.checkpoint_every}"
+            raise ValueError(msg)
+
+    def loop(  # type: ignore[override]  # noqa: C901
+        self,
+        *,
+        solver: dfx.AbstractSolver,
+        stepsize_controller: dfx.AbstractStepSizeController,
+        event: dfx.Event | None,
+        saveat: dfx.SaveAt,
+        t0: Any,
+        t1: Any,
+        dt0: Any,
+        max_steps: int | None,
+        terms: Any,
+        args: Any,
+        init_state: Any,
+        throw: bool,
+        passed_solver_state: bool,
+        passed_controller_state: bool,
+        progress_meter: dfx.AbstractProgressMeter,
+    ) -> Any:
+        """Run the solve. Called by `diffrax.diffeqsolve`."""
+        del throw, passed_solver_state, passed_controller_state
+        name = "ScanAdjoint"
+        if not isinstance(stepsize_controller, dfx.ConstantStepSize | dfx.StepTo):
+            msg = (
+                f"{name} needs fixed steps: diffrax.StepTo or "
+                "diffrax.ConstantStepSize, got "
+                f"{type(stepsize_controller).__name__}."
+            )
+            raise TypeError(msg)
+        if max_steps is None:
+            msg = f"{name} needs max_steps to be the exact number of steps, not None."
+            raise ValueError(msg)
+        if (
+            isinstance(stepsize_controller, dfx.StepTo)
+            and len(stepsize_controller.ts) - 1 != max_steps
+        ):
+            msg = (
+                f"{name} takes exactly max_steps steps, so with diffrax.StepTo "
+                f"max_steps must be len(ts) - 1 = {len(stepsize_controller.ts) - 1}, "
+                f"got {max_steps}."
+            )
+            raise ValueError(msg)
+        if event is not None:
+            msg = f"{name} does not support events."
+            raise ValueError(msg)
+        if saveat.dense:
+            msg = f"{name} does not support SaveAt(dense=True)."
+            raise ValueError(msg)
+        if not isinstance(progress_meter, dfx.NoProgressMeter):
+            msg = f"{name} does not support progress meters."
+            raise TypeError(msg)
+        if init_state.made_jump is not False:
+            msg = f"{name} does not support made_jump."
+            raise ValueError(msg)
+
+        if isinstance(stepsize_controller, dfx.ConstantStepSize):
+            # diffrax >= 0.7.1 counts the steps of ConstantStepSize like this.
+            n = jnp.ceil((t1 - t0) / eqxi.nextafter(dt0))
+            y = eqx.error_if(
+                init_state.y,
+                n != max_steps,
+                f"{name} with diffrax.ConstantStepSize needs "
+                "max_steps = ceil((t1 - t0) / dt0). diffraxtra.fixed_steps makes "
+                "a diffrax.StepTo grid for an exact number of steps.",
+            )
+            init_state = eqx.tree_at(lambda s: s.y, init_state, y)
+
+        # Runge-Kutta stages run in a loop of their own. Make it differentiable
+        # in both modes, as `diffrax.DirectAdjoint` does.
+        if (
+            isinstance(solver, dfx.AbstractRungeKutta | dfx.AbstractSRK)
+            and solver.scan_kind is None
+        ):
+            solver = eqx.tree_at(
+                lambda s: s.scan_kind, solver, "bounded", is_leaf=_is_none
+            )
+
+        n_steps = max_steps
+        block_size = self.checkpoint_every or math.isqrt(n_steps - 1) + 1
+
+        def step(carry: tuple[Any, ...], k: jax.Array) -> tuple[tuple[Any, ...], None]:
+            y0, tprev, tnext, solver_state, controller_state, result, saves, bad = carry
+            # End exactly at t1, whatever rounding the controller's times have.
+            tnext = jnp.where(k == n_steps - 1, t1, tnext)
+            y1, _, dense_info, solver_state, solver_result = solver.step(
+                terms, tprev, tnext, y0, args, solver_state, made_jump=False
+            )
+            _, tprev_new, tnext_new, _, controller_state, _ = (
+                stepsize_controller.adapt_step_size(
+                    tprev, tnext, y0, y1, args, None, None, controller_state
+                )
+            )
+            result = dfx.RESULTS.where(dfx.is_okay(result), solver_result, result)
+            interp = solver.interpolation_cls(t0=tprev, t1=tnext, **dense_info)
+            late = []
+
+            def save(sub: dfx.SubSaveAt, ss: Any) -> Any:
+                if sub.ts is not None:
+                    i, last = ss.saveat_ts_index, len(sub.ts) - 1
+                    t = sub.ts[jnp.minimum(i, last)]
+                    pred = (i <= last) & (t <= tnext)
+                    ss = _write(ss, pred, t, sub.fn(t, interp.evaluate(t), args))
+                    ss = eqx.tree_at(lambda s: s.saveat_ts_index, ss, i + pred)
+                    # A second save time in this step would be saved late.
+                    late.append(
+                        pred & (i < last) & (sub.ts[jnp.minimum(i + 1, last)] <= tnext)
+                    )
+                if sub.steps:
+                    ss = _write(
+                        ss, (k + 1) % sub.steps == 0, tnext, sub.fn(tnext, y1, args)
+                    )
+                return ss
+
+            saves = jax.tree.map(save, saveat.subs, saves, is_leaf=_is_subsaveat)
+            bad = ft.reduce(operator.or_, late, bad)
+            carry = (y1, tprev_new, tnext_new, solver_state, controller_state, result)
+            return (*carry, saves, bad), None
+
+        @ft.partial(jax.checkpoint, prevent_cse=False)
+        def block(
+            carry: tuple[Any, ...], ks: jax.Array
+        ) -> tuple[tuple[Any, ...], None]:
+            return jax.lax.scan(step, carry, ks)[0], None
+
+        def scan(cond_fun: Any, body_fun: Any, state: Any, **_: Any) -> Any:
+            # Replaces diffrax's outer while loop. diffrax has already saved t0
+            # into `state`; its cond and body are not used.
+            del cond_fun, body_fun
+            carry = (
+                state.y,
+                state.tprev,
+                state.tnext,
+                state.solver_state,
+                state.controller_state,
+                state.result,
+                state.save_state,
+                jnp.asarray(False),  # noqa: FBT003
+            )
+            ks = jnp.arange(n_steps)
+            n_blocks, rest = divmod(n_steps, block_size)
+            split = n_blocks * block_size
+            carry, _ = jax.lax.scan(block, carry, ks[:split].reshape(n_blocks, -1))
+            if rest:
+                carry, _ = block(carry, ks[split:])
+            *carry, bad = carry
+            carry[0] = eqx.error_if(
+                carry[0],
+                bad,
+                f"{name} saves at most one of SaveAt(ts=...) in each step.",
+            )
+            return eqx.tree_at(
+                lambda s: (
+                    s.y,
+                    s.tprev,
+                    s.tnext,
+                    s.solver_state,
+                    s.controller_state,
+                    s.result,
+                    s.save_state,
+                    s.num_steps,
+                    s.num_accepted_steps,
+                ),
+                state,
+                (*carry, n_steps, n_steps),
+                is_leaf=_is_none,
+            )
+
+        return self._loop(
+            solver=solver,
+            stepsize_controller=stepsize_controller,
+            event=event,
+            saveat=saveat,
+            t0=t0,
+            t1=t1,
+            dt0=dt0,
+            max_steps=max_steps,
+            terms=terms,
+            args=args,
+            init_state=init_state,
+            inner_while_loop=ft.partial(eqxi.while_loop, kind="lax"),
+            outer_while_loop=scan,
+            progress_meter=progress_meter,
+        )

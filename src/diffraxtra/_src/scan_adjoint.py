@@ -56,6 +56,16 @@ def _write(save_state: Any, rows: Any) -> Any:
     )
 
 
+def _fn_if(pred: Any, fn: Any, t: Any, y: Any, args: Any) -> Any:
+    # Like diffrax, call fn only when a save is due, so an fn whose gradient is
+    # infinite where nothing is saved does not turn the gradient into NaN.
+    return jax.lax.cond(
+        eqxi.unvmap_any(pred),
+        lambda: fn(t, y, args),
+        lambda: jax.tree.map(jnp.zeros_like, fn(t, y, args)),
+    )
+
+
 class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-methods
     """Run a fixed-step solve as a block-checkpointed `jax.lax.scan`.
 
@@ -255,6 +265,9 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             y0, tprev, tnext, solver_state, controller_state, result, ts_index, bad = (
                 carry
             )
+            # diffrax ends the last step at the t1 argument, so its derivative
+            # in t1 comes from t1 even when StepTo.ts[-1] is a separate input.
+            tnext = jnp.where(k == n_steps - 1, t1, tnext)
             y1, _, dense_info, solver_state, solver_result = solver.step(
                 terms, tprev, tnext, y0, args, solver_state, made_jump=False
             )
@@ -290,7 +303,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                     bad = bad | ((i <= last) & (sub.ts[jnp.minimum(i, last)] <= tnext))
                 if sub.steps and not at_end[j]:
                     pred = (k + 1) % sub.steps == 0
-                    cands.append((pred, tnext, sub.fn(tnext, y1, args)))
+                    cands.append((pred, tnext, _fn_if(pred, sub.fn, tnext, y1, args)))
                 rows.append(
                     jax.tree.map(lambda *x: jnp.stack(x), *cands) if cands else None
                 )
@@ -305,9 +318,13 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             inner, saves = carry
             inner, rows = jax.lax.scan(step, inner, ks)
             y, t, k = inner[0], inner[1], ks[-1]
+
+            def end(sub: Any) -> tuple[Any, ...]:
+                pred = (k + 1) % sub.steps == 0
+                return pred, t, _fn_if(pred, sub.fn, t, y, args)
+
             ends = [
-                ((k + 1) % sub.steps == 0, t, sub.fn(t, y, args)) if e else None
-                for sub, e in zip(subs, at_end, strict=True)
+                end(sub) if e else None for sub, e in zip(subs, at_end, strict=True)
             ]
             return (inner, list(map(_write, saves, rows))), ends
 

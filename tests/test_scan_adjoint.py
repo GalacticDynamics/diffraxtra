@@ -320,6 +320,45 @@ def test_solver_failure_propagates():
         f(ScanAdjoint(), throw=True)
 
 
+@pytest.mark.parametrize(
+    "saveat", [dfx.SaveAt(t1=True), dfx.SaveAt(steps=True)], ids=["t1", "steps"]
+)
+def test_t1_derivative_with_separate_grid(saveat):
+    """The last step ends at ``t1``, so ``t1``'s tangent reaches it."""
+    ts = jnp.linspace(0.0, 1.0, 11)
+
+    def f(t1, adjoint):
+        soln = dfx.diffeqsolve(
+            dfx.ODETerm(decay), dfx.Heun(), 0.0, t1, None, 1.0, args=1.3,
+            saveat=saveat, stepsize_controller=dfx.StepTo(ts), max_steps=10,
+            adjoint=adjoint,
+        )  # fmt: skip
+        return jnp.sum(soln.ys) + jnp.sum(soln.ts)
+
+    expected = jax.grad(f)(1.0, dfx.DirectAdjoint())
+    assert expected != 0
+    np.testing.assert_allclose(jax.grad(f)(1.0, ScanAdjoint()), expected, rtol=1e-12)
+
+
+# Block size 2 (the default here) saves at block ends; 3 saves every step.
+@pytest.mark.parametrize("every", [None, 3])
+def test_fn_runs_only_when_saving(every):
+    """``fn`` with an infinite gradient where nothing is saved, as in diffrax."""
+
+    # y is 0 after 2 steps, where sqrt(y**2) has no gradient; it saves after 4.
+    def f(y0, adjoint):
+        soln = dfx.diffeqsolve(
+            dfx.ODETerm(lambda _t, y, a: -a * jnp.ones_like(y)), dfx.Euler(),
+            0.0, 2.0, 0.25, y0, args=1.0, max_steps=8, adjoint=adjoint,
+            saveat=dfx.SaveAt(steps=4, fn=lambda _t, y, _a: jnp.sqrt(y**2)),
+        )  # fmt: skip
+        return jnp.sum(soln.ys)
+
+    expected = jax.grad(f)(0.5, dfx.DirectAdjoint())
+    assert jnp.isfinite(expected)
+    assert jax.grad(f)(0.5, ScanAdjoint(every)) == expected
+
+
 def test_integer_grid():
     """An integer `diffrax.StepTo` grid steps in diffrax's float time."""
 

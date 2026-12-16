@@ -236,12 +236,12 @@ Array(0.05, dtype=float64...)
 itself for a `diffrax.StepTo` grid. The `ScanAdjoint` docstring lists what it
 supports and what raises an error.
 
-What you save sets much of the speed. Saving only `t0` and `t1` adds no work to
-the steps. To save at grid points, use `SaveAt(steps=k)`: each checkpointed
-block then saves once, at its end, and by default `ScanAdjoint` picks a block
-size that divides `k`. `SaveAt(ts=...)` is the slowest, because every step
-evaluates its interpolant at the next two save times. Keep it for times off the
-grid.
+The saves you ask for set much of the speed. Saving only `t0` and `t1` adds no
+work to the steps. To save at grid points, use `SaveAt(steps=k)`: each
+checkpointed block then saves once, at its end, and by default `ScanAdjoint`
+picks a block size that divides `k`. `SaveAt(ts=...)` is the slowest, because
+every step evaluates its interpolant at the next two save times. Keep it for
+times off the grid.
 
 ```pycon
 >>> soln = solver(term, t0, t1, None, 1.0, saveat=dfx.SaveAt(t0=True, steps=10))

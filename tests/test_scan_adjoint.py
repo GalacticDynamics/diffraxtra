@@ -110,10 +110,7 @@ SAVEATS = ["ts_grid", "steps_3", "fn", "subs"]
 def test_matches_direct(solver, controller, backward):
     """Values, times and stats equal DirectAdjoint's for every solver."""
     kw = {"solver": solver, "controller": controller, "backward": backward}
-    assert_same(
-        solve(ScanAdjoint(), **kw),
-        solve(dfx.DirectAdjoint(), **kw),
-    )
+    assert_same(solve(ScanAdjoint(), **kw), solve(dfx.DirectAdjoint(), **kw))
 
 
 @pytest.mark.parametrize("saveat", SAVEATS)

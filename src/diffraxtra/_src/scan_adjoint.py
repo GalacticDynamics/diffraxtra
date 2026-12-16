@@ -72,21 +72,19 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     Pass it as ``adjoint=ScanAdjoint()`` to `diffrax.diffeqsolve` or to any
     `diffraxtra.AbstractDiffEqSolver`. It takes exactly ``max_steps`` steps
     and supports both reverse- and forward-mode autodiff, so ``jax.hessian``
-    works, like `diffrax.DirectAdjoint`. Under reverse mode it is usually
-    faster. The saved times and step counts equal `diffrax.DirectAdjoint`'s,
-    and the values agree to within a few ULPs, since XLA compiles the two
-    loops differently. (diffrax snaps a step time within 100 ULPs of
-    ``t1`` to ``t1``. This does not, so on a grid with steps that small the
-    results near ``t1`` differ.)
+    works, like `diffrax.DirectAdjoint`. The saved times and step counts
+    equal `diffrax.DirectAdjoint`'s, and the values agree to within a few
+    ULPs, since XLA compiles the two loops differently. (diffrax snaps a step
+    time within 100 ULPs of ``t1`` to ``t1``. This does not, so on a grid with
+    steps that small the results near ``t1`` differ.)
 
     The step size controller must be `diffrax.StepTo`, with
     ``max_steps = len(ts) - 1``, or `diffrax.ConstantStepSize`, with
     ``max_steps = ceil((t1 - t0) / dt0)``, the number of steps diffrax takes.
     `diffrax.SaveAt` may ask for ``t0``, ``t1``, ``steps`` and ``ts``, with at
-    most two of ``ts`` in each step. What you save sets much of the speed; see
-    Notes. ``max_steps=None``, events, dense
-    output, progress meters, ``made_jump`` and a passed-in ``controller_state``
-    raise an error.
+    most two of ``ts`` in each step. ``max_steps=None``, events, dense output,
+    progress meters, ``made_jump`` and a passed-in ``controller_state`` raise
+    an error.
 
     A failed step, such as an implicit solver's root find, sets ``result`` as
     in diffrax, so ``throw=True`` raises. Unlike diffrax, the scan keeps
@@ -95,14 +93,17 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
 
     Notes
     -----
-    What you save sets most of the cost inside the loop.
+    The saves you ask for set most of the cost inside the loop.
 
     - ``t0`` and ``t1`` add no work to the steps.
     - ``SaveAt(steps=k)``, without ``ts``, saves once per checkpointed block,
       at the block's end, when the block size divides ``k``. By default the
       block size is the largest divisor of ``k`` up to
-      ``ceil(sqrt(max_steps))``, if that divisor is at least half of it. If you
-      set ``checkpoint_every``, pick a divisor of ``k`` yourself. Otherwise
+      ``ceil(sqrt(max_steps))``, if that divisor is at least half of it. With
+      several ``steps`` saves the default uses the greatest common divisor of
+      their ``k``, so ``steps=True`` in one leaves it at
+      ``ceil(sqrt(max_steps))``. If you set
+      ``checkpoint_every``, pick a divisor of ``k`` yourself. Otherwise
       every step computes a candidate save, and each block writes the ones
       that fall due.
     - ``SaveAt(ts=...)`` costs the most. Every step evaluates its interpolant
@@ -159,10 +160,8 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
 
     """
 
-    #: Steps per checkpointed block of the scan. Reverse mode stores the state
-    #: at the start of each block and recomputes the steps inside it. ``None``
-    #: means ``ceil(sqrt(max_steps))``, or with ``SaveAt(steps=k)`` a divisor
-    #: of ``k`` near it, so that each block saves at most once, at its end.
+    #: Steps per checkpointed block of the scan. ``None`` picks about
+    #: ``sqrt(max_steps)``; see Notes.
     checkpoint_every: int | None = eqx.field(default=None, static=True)
 
     def __check_init__(self) -> None:
@@ -310,9 +309,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             carry = (y1, tprev_new, tnext_new, solver_state, controller_state, result)
             return (*carry, ts_index, bad), rows
 
-        # ponytail: reverse mode stores the ts save buffers at every block start,
-        # about sqrt(max_steps) copies. Block-end saves are scan outputs, so
-        # they are stored once.
+        # ponytail: ts and per-step saves ride in every block checkpoint; see Notes.
         @ft.partial(jax.checkpoint, prevent_cse=False)
         def block(carry: Any, ks: jax.Array) -> tuple[Any, list[Any]]:
             inner, saves = carry
@@ -358,8 +355,11 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                 inner
             )
             saves = [
-                _write(ss, jax.tree.map(lambda x: x[:, None], e))
-                for ss, e in zip(saves, ends, strict=True)
+                dataclasses.replace(
+                    _write(ss, jax.tree.map(lambda x: x[:, None], e)),
+                    saveat_ts_index=i,
+                )
+                for ss, e, i in zip(saves, ends, ts_index, strict=True)
             ]
             # On the saves too: an error check on an unused value is dropped.
             y, saves = eqx.error_if(
@@ -368,10 +368,6 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                 "ScanAdjoint saves at most two of SaveAt(ts=...) in each step. "
                 "Take more steps or save at fewer times.",
             )
-            saves = [
-                dataclasses.replace(ss, saveat_ts_index=i)
-                for ss, i in zip(saves, ts_index, strict=True)
-            ]
             return dataclasses.replace(
                 state,
                 y=y,

@@ -284,8 +284,7 @@ assert jnp.allclose(jax.hessian(y1)(2.0), jnp.exp(-2.0), atol=1e-3)  # y = exp(-
 ```
 
 It raises, rather than falling back to diffrax's loop, for an adaptive
-controller, a `max_steps` that isn't the exact number of steps (`len(ts) - 1`
-for `StepTo`, `ceil((t1 - t0) / dt0)` for `ConstantStepSize`), events,
+controller, a `max_steps` that isn't the exact number of steps, events,
 `SaveAt(dense=True)`, progress meters, and two `SaveAt(ts=...)` times inside one
 step. `ScanAdjoint(checkpoint_every=k)` sets how many steps reverse mode
 recomputes per stored state (default `ceil(sqrt(max_steps))`).

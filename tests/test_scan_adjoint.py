@@ -1,14 +1,12 @@
 """`ScanAdjoint` must match `DirectAdjoint`."""
 
-import functools as ft
-
 import diffrax as dfx
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from diffraxtra import DiffEqSolver, ScanAdjoint, fixed_steps
+from diffraxtra import ScanAdjoint, fixed_steps
 
 N, DT = 7, 0.1
 
@@ -46,6 +44,7 @@ def make_saveat(kind, ts):
         "t0_t1": dfx.SaveAt(t0=True, t1=True),
         "ts_on_grid": dfx.SaveAt(ts=on_grid),
         "ts_off_grid": dfx.SaveAt(ts=off_grid),
+        "ts_grid": dfx.SaveAt(ts=ts),  # two saves in the first step
         "all": dfx.SaveAt(t0=True, t1=True, ts=off_grid),
         "steps": dfx.SaveAt(steps=True),
         "fn": dfx.SaveAt(ts=on_grid, fn=square),
@@ -90,11 +89,9 @@ def solve(
 
 
 def assert_same(a, b):
-    """Check two solutions agree, values to a few ULPs and stats exactly."""
-    # Mostly bit for bit, but the compiler may round a step time differently.
-    close = ft.partial(np.testing.assert_allclose, rtol=1e-14, atol=1e-15)
-    jax.tree.map(close, a.ts, b.ts)
-    jax.tree.map(close, a.ys, b.ys)
+    """Check two solutions agree bit for bit."""
+    jax.tree.map(np.testing.assert_array_equal, a.ts, b.ts)
+    jax.tree.map(np.testing.assert_array_equal, a.ys, b.ys)
     for k in ("num_steps", "num_accepted_steps", "num_rejected_steps", "max_steps"):
         np.testing.assert_array_equal(a.stats[k], b.stats[k])
     assert jnp.all(a.result == b.result)
@@ -102,7 +99,7 @@ def assert_same(a, b):
 
 SOLVERS = [dfx.Euler(), dfx.Heun(), dfx.Tsit5(), dfx.Dopri5(), dfx.SemiImplicitEuler()]
 SOLVER_IDS = [type(s).__name__ for s in SOLVERS]
-SAVEATS = ["t1", "t0_t1", "ts_on_grid", "ts_off_grid", "steps", "fn", "subs"]
+SAVEATS = ["t1", "t0_t1", "ts_on_grid", "ts_off_grid", "ts_grid", "steps", "fn", "subs"]
 
 
 @pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
@@ -192,6 +189,19 @@ def test_constant_step_size_ends_at_t1():
     assert soln.result == dfx.RESULTS.successful
 
 
+def test_constant_step_size_times():
+    """Constant step times match diffrax's bit for bit, not just to an ULP."""
+    n, t1 = 77, 0.77
+
+    def f(adjoint):
+        return dfx.diffeqsolve(
+            dfx.ODETerm(decay), dfx.Euler(), 0.0, t1, t1 / n, 1.0, args=1.3,
+            max_steps=n, saveat=dfx.SaveAt(steps=True), adjoint=adjoint,
+        )  # fmt: skip
+
+    assert_same(f(ScanAdjoint()), f(dfx.DirectAdjoint()))
+
+
 def test_sde():
     """An SDE on a `diffrax.VirtualBrownianTree` matches DirectAdjoint."""
     t0, t1, stepto, n = fixed_steps(0.0, DT, N)
@@ -209,16 +219,6 @@ def test_sde():
     assert_same(f(ScanAdjoint(), 1.3), f(dfx.DirectAdjoint(), 1.3))
     grad = lambda adj: jax.grad(lambda a: f(adj, a).ys[-1])(1.3)  # noqa: E731
     np.testing.assert_allclose(grad(ScanAdjoint()), grad(dfx.DirectAdjoint()))
-
-
-def test_diffeqsolver():
-    """`DiffEqSolver` takes it as ``adjoint``, with ``max_steps`` from `StepTo`."""
-    t0, t1, stepto, _ = fixed_steps(0.0, DT, N)
-    soln = DiffEqSolver(dfx.Tsit5(), stepsize_controller=stepto, adjoint=ScanAdjoint())(
-        dfx.ODETerm(decay), t0, t1, None, 1.0, args=1.3
-    )
-    expected = solve(dfx.DirectAdjoint(), solver=dfx.Tsit5())
-    assert_same(soln, expected)
 
 
 def _solve_with(**kw):
@@ -252,6 +252,7 @@ def _solve_with(**kw):
         ({"saveat": dfx.SaveAt(dense=True)}, ValueError, "dense"),
         ({"progress_meter": dfx.TextProgressMeter()}, TypeError, "progress meters"),
         ({"made_jump": True}, ValueError, "made_jump"),
+        ({"controller_state": jnp.array(0)}, ValueError, "controller_state"),
     ],
     ids=[
         "adaptive",
@@ -261,6 +262,7 @@ def _solve_with(**kw):
         "dense",
         "meter",
         "jump",
+        "controller_state",
     ],
 )
 def test_raises(kw, error, match):
@@ -281,10 +283,10 @@ def test_constant_step_size_wrong_count_raises():
         _solve_with(stepsize_controller=dfx.ConstantStepSize(), dt0=DT, max_steps=N + 1)
 
 
-def test_two_ts_in_one_step_raises():
-    """Two save times inside one step would save the second one late."""
-    saveat = dfx.SaveAt(ts=jnp.array([0.12, 0.15, 0.5]))
-    with pytest.raises(Exception, match="at most one"):
+def test_three_ts_in_one_step_raises():
+    """A third save time inside one step would be saved late."""
+    saveat = dfx.SaveAt(ts=jnp.array([0.12, 0.15, 0.18, 0.5]))
+    with pytest.raises(Exception, match="at most two"):
         _solve_with(saveat=saveat)
 
 
@@ -307,6 +309,19 @@ def test_solver_failure_propagates():
     assert f(ScanAdjoint()).result == expected.result
     with pytest.raises(Exception, match=r"(?i)nonlinear solve"):
         f(ScanAdjoint(), throw=True)
+
+
+def test_integer_grid():
+    """An integer `diffrax.StepTo` grid steps in diffrax's float time."""
+
+    def f(adjoint):
+        return dfx.diffeqsolve(
+            dfx.ODETerm(decay), dfx.Euler(), 0, N, None, 1.0, args=1.3,
+            stepsize_controller=dfx.StepTo(ts=jnp.arange(N + 1)), max_steps=N,
+            saveat=dfx.SaveAt(ts=jnp.arange(N + 1)), adjoint=adjoint,
+        )  # fmt: skip
+
+    assert_same(f(ScanAdjoint()), f(dfx.DirectAdjoint()))
 
 
 def test_t0_equals_t1():

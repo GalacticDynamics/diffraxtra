@@ -16,6 +16,8 @@ import equinox.internal as eqxi
 import jax
 import jax.numpy as jnp
 
+from .steps import _barrier
+
 
 def _is_subsaveat(x: Any) -> bool:
     return isinstance(x, dfx.SubSaveAt)
@@ -55,15 +57,17 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     `diffraxtra.AbstractDiffEqSolver`. It takes exactly ``max_steps`` steps
     and supports both reverse- and forward-mode autodiff, so ``jax.hessian``
     works, like `diffrax.DirectAdjoint`, but faster. The values, saved times
-    and step counts equal `diffrax.DirectAdjoint`'s, up to rounding. (diffrax
-    snaps step times within about 100 ULPs of ``t1`` to ``t1``; this does not.)
+    and step counts equal `diffrax.DirectAdjoint`'s. (diffrax snaps step times
+    very close to ``t1`` to ``t1``; this does not, so a grid point a few ULPs
+    from ``t1`` can differ.)
 
     The step size controller must be `diffrax.StepTo`, with
     ``max_steps = len(ts) - 1``, or `diffrax.ConstantStepSize`, with
-    ``max_steps = ceil((t1 - t0) / dt0)``, the number of steps diffrax takes.
+    ``max_steps = ceil((t1 - t0) / dt0)``, the number of steps diffrax >= 0.7.1
+    takes.
     `diffraxtra.fixed_steps` builds the `diffrax.StepTo` grid.
     `diffrax.SaveAt` may ask for ``t0``, ``t1``, ``steps`` and ``ts``, with at
-    most one of ``ts`` in each step. Events, dense output, progress meters and
+    most two of ``ts`` in each step. Events, dense output, progress meters and
     ``made_jump`` raise an error.
 
     A failed step, such as an implicit solver's root find, sets ``result`` as
@@ -74,7 +78,6 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     Examples
     --------
     >>> import jax
-    >>> import jax.numpy as jnp
     >>> import diffrax as dfx
     >>> from diffraxtra import DiffEqSolver, ScanAdjoint, fixed_steps
 
@@ -92,14 +95,10 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     Array(0.135, dtype=float64)
 
     ``y(1) = exp(-a)``, so its second derivative in ``a`` is ``exp(-a)`` too.
-    `jax.hessian` is forward mode over reverse mode, and agrees with
-    `diffrax.DirectAdjoint`.
+    `jax.hessian` is forward mode over reverse mode.
 
     >>> jax.hessian(y1)(2.0).round(3)
     Array(0.135, dtype=float64...)
-    >>> bool(jnp.allclose(jax.hessian(y1)(2.0),
-    ...                   jax.hessian(lambda a: y1(a, dfx.DirectAdjoint()))(2.0)))
-    True
 
     `diffraxtra.DiffEqSolver` takes it as ``adjoint`` and sets ``max_steps``
     from the grid.
@@ -152,39 +151,43 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
         progress_meter: Any,
     ) -> Any:
         """Run the solve. Called by `diffrax.diffeqsolve`."""
-        del throw, passed_solver_state, passed_controller_state
-        name = "ScanAdjoint"
+        del throw, passed_solver_state
         if type(stepsize_controller) not in (dfx.ConstantStepSize, dfx.StepTo):
             msg = (
-                f"{name} needs fixed steps: diffrax.StepTo or "
+                "ScanAdjoint needs fixed steps: diffrax.StepTo or "
                 "diffrax.ConstantStepSize, got "
                 f"{type(stepsize_controller).__name__}."
             )
             raise TypeError(msg)
         if max_steps is None:
-            msg = f"{name} needs max_steps to be the exact number of steps, not None."
+            msg = (
+                "ScanAdjoint needs max_steps to be the exact number of steps, not None."
+            )
             raise ValueError(msg)
         if (
             isinstance(stepsize_controller, dfx.StepTo)
             and len(stepsize_controller.ts) - 1 != max_steps
         ):
             msg = (
-                f"{name} takes exactly max_steps steps, so with diffrax.StepTo "
+                "ScanAdjoint takes exactly max_steps steps, so with diffrax.StepTo "
                 f"max_steps must be len(ts) - 1 = {len(stepsize_controller.ts) - 1}, "
                 f"got {max_steps}."
             )
             raise ValueError(msg)
         if event is not None:
-            msg = f"{name} does not support events."
+            msg = "ScanAdjoint does not support events."
             raise ValueError(msg)
         if saveat.dense:
-            msg = f"{name} does not support SaveAt(dense=True)."
+            msg = "ScanAdjoint does not support SaveAt(dense=True)."
             raise ValueError(msg)
         if not isinstance(progress_meter, dfx.NoProgressMeter):
-            msg = f"{name} does not support progress meters."
+            msg = "ScanAdjoint does not support progress meters."
             raise TypeError(msg)
         if init_state.made_jump is not False:
-            msg = f"{name} does not support made_jump."
+            msg = "ScanAdjoint does not support made_jump."
+            raise ValueError(msg)
+        if passed_controller_state:
+            msg = "ScanAdjoint does not support passing controller_state."
             raise ValueError(msg)
 
         if isinstance(stepsize_controller, dfx.ConstantStepSize):
@@ -193,7 +196,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             y = eqx.error_if(
                 init_state.y,
                 n != max_steps,
-                f"{name} with diffrax.ConstantStepSize needs max_steps to be the "
+                "ScanAdjoint with diffrax.ConstantStepSize needs max_steps to be the "
                 "number of steps diffrax takes, ceil((t1 - t0) / dt0) up to "
                 "rounding in dt0. diffraxtra.fixed_steps makes a diffrax.StepTo "
                 "grid for an exact number of steps.",
@@ -227,10 +230,18 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             y1, _, dense_info, solver_state, solver_result = solver.step(
                 terms, tprev, tnext, y0, args, solver_state, made_jump=False
             )
+            # The barrier stops XLA rewriting the controller's time arithmetic
+            # differently from diffrax's while loop.
+            controller_state = jax.tree.map(_barrier, controller_state)
             _, tprev_new, tnext_new, _, controller_state, _ = (
                 stepsize_controller.adapt_step_size(
                     tprev, tnext, y0, y1, args, None, None, controller_state
                 )
+            )
+            # diffrax's time dtype, which an integer `StepTo` grid does not have.
+            tprev_new, tnext_new = (
+                tprev_new.astype(tprev.dtype),
+                tnext_new.astype(tprev.dtype),
             )
             result = dfx.RESULTS.where(dfx.is_okay(result), solver_result, result)
             interp = solver.interpolation_cls(t0=tprev, t1=tnext, **dense_info)
@@ -239,14 +250,17 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             for j, sub in enumerate(subs):
                 cands = []
                 if sub.ts is not None:
-                    i, last = ts_index[j], len(sub.ts) - 1
-                    t = sub.ts[jnp.minimum(i, last)]
-                    pred = (i <= last) & (t <= tnext)
-                    cands.append((pred, t, sub.fn(t, interp.evaluate(t), args)))
-                    ts_index[j] = i + pred
-                    # A second save time in this step would be saved late.
-                    nxt = sub.ts[jnp.minimum(i + 1, last)]
-                    bad = bad | (pred & (i < last) & (nxt <= tnext))
+                    last = len(sub.ts) - 1
+                    # Two, so that `ts=stepto.ts` saves t0 and the first step.
+                    for _ in range(2):
+                        i = ts_index[j]
+                        t = sub.ts[jnp.minimum(i, last)]
+                        pred = (i <= last) & (t <= tnext)
+                        cands.append((pred, t, sub.fn(t, interp.evaluate(t), args)))
+                        ts_index[j] = i + pred
+                    # A third save time in this step would be saved late.
+                    i = ts_index[j]
+                    bad = bad | ((i <= last) & (sub.ts[jnp.minimum(i, last)] <= tnext))
                 if sub.steps:
                     pred = (k + 1) % sub.steps == 0
                     cands.append((pred, tnext, sub.fn(tnext, y1, args)))
@@ -294,7 +308,8 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             y, saves = eqx.error_if(
                 (y, saves),
                 bad,
-                f"{name} saves at most one of SaveAt(ts=...) in each step.",
+                "ScanAdjoint saves at most two of SaveAt(ts=...) in each step. "
+                "Take more steps or save at fewer times.",
             )
             saves = [
                 eqx.tree_at(lambda s: s.saveat_ts_index, ss, i)

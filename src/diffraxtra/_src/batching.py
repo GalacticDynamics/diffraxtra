@@ -96,16 +96,19 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
             core,
         )
         soln: dfx.Solution = solve(t0=t0, t1=t1, y0=y0, **state)
-        # Move the batch in front of the save times, and give each element the
-        # (shared) result and stats.
-        soln = dataclasses.replace(
+        # Move the batch in front of the save times, in ys and in dense output,
+        # and give each element the (shared) result and stats.
+        return dataclasses.replace(
             soln,
             ys=jax.tree.map(lambda y: jnp.moveaxis(y, 0, len(batch)), soln.ys),
             result=jax.tree.map(lambda x: jnp.broadcast_to(x, batch), soln.result),
             stats=jax.tree.map(lambda x: jnp.broadcast_to(x, batch), soln.stats),
-        )
-        return VectorizedDenseInterpolation.apply_to_solution(
-            soln, y_batch_ndim=len(batch)
+            # diffrax types this field as its own DenseInterpolation.
+            interpolation=None  # type: ignore[arg-type]
+            if soln.interpolation is None
+            else VectorizedDenseInterpolation(
+                soln.interpolation, y_batch_ndim=len(batch)
+            ),
         )
 
     # One solve per element. Every leaf of y0 and of the state is its own

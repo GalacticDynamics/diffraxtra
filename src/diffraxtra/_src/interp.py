@@ -414,59 +414,18 @@ class VectorizedDenseInterpolation(AbstractVectorizedDenseInterpolation):
     # Convenience methods
 
     @classmethod
-    def apply_to_solution(
-        cls, soln: dfx.Solution, /, *, y_batch_ndim: int = 0
-    ) -> dfx.Solution:
+    def apply_to_solution(cls, soln: dfx.Solution, /) -> dfx.Solution:
         """Make a `diffrax.Solution` interpolation vectorized.
 
         This does an out-of-place transformation, wrapping the interpolation
-        in a `VectorizedDenseInterpolation` with the given ``y_batch_ndim``.
-
-        Examples
-        --------
-        >>> import diffrax as dfx
-        >>> import jax.numpy as jnp
-        >>> from diffraxtra import VectorizedDenseInterpolation
-
-        One solve of a batch of 3 two-vectors puts the batch after the times.
-        ``y_batch_ndim=1`` moves it in front.
-
-        >>> term = dfx.ODETerm(lambda t, y, args: -y)
-        >>> sol = dfx.diffeqsolve(term, dfx.Dopri5(), 0, 1, 0.1, jnp.ones((3, 2)),
-        ...                       saveat=dfx.SaveAt(dense=True))
-        >>> t = jnp.array([0.25, 0.5, 0.75, 1.0])
-        >>> VectorizedDenseInterpolation.apply_to_solution(sol).evaluate(t).shape
-        (4, 3, 2)
-        >>> vec = VectorizedDenseInterpolation.apply_to_solution(sol, y_batch_ndim=1)
-        >>> vec.evaluate(t).shape
-        (3, 4, 2)
-
-        An already vectorized solution is returned as is, if its
-        ``y_batch_ndim`` matches.
-
-        >>> VectorizedDenseInterpolation.apply_to_solution(vec, y_batch_ndim=1) is vec
-        True
-        >>> VectorizedDenseInterpolation.apply_to_solution(vec)
-        Traceback (most recent call last):
-        ...
-        ValueError: the solution is already vectorized with y_batch_ndim=1; got 0
+        in a `VectorizedDenseInterpolation`.
 
         """
-        if soln.interpolation is None:
-            return soln
-        if isinstance(soln.interpolation, cls):  # type: ignore[unreachable]
-            if soln.interpolation.y_batch_ndim != y_batch_ndim:  # type: ignore[unreachable]
-                msg = (
-                    "the solution is already vectorized with y_batch_ndim="
-                    f"{soln.interpolation.y_batch_ndim}; got {y_batch_ndim}"
-                )
-                raise ValueError(msg)
+        if soln.interpolation is None or isinstance(soln.interpolation, cls):  # type: ignore[unreachable]
             return soln
 
         vec_soln: dfx.Solution = eqx.tree_at(
-            lambda tree: tree.interpolation,
-            soln,
-            cls(soln.interpolation, y_batch_ndim=y_batch_ndim),
+            lambda tree: tree.interpolation, soln, cls(soln.interpolation)
         )
         return vec_soln
 

@@ -365,22 +365,22 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                 )
                 for ss, e, i in zip(saves, ends, ts_index, strict=True)
             ]
-            steps = jnp.asarray(n_steps)
-            stats = [steps, steps, jnp.asarray(0)]
-            out = (
-                y,
-                tprev,
-                tnext,
-                solver_state,
-                controller_state,
-                result,
-                saves,
-                stats,
-            )
             # On every output: an error check on an unused value is dropped.
             errors = jnp.stack([bad_count, early, bad])
-            out = eqx.branched_error_if(
-                out,
+            return eqx.branched_error_if(
+                dataclasses.replace(
+                    state,
+                    y=y,
+                    tprev=tprev,
+                    tnext=tnext,
+                    solver_state=solver_state,
+                    controller_state=controller_state,
+                    result=result,
+                    save_state=subs_def.unflatten(saves),
+                    num_steps=jnp.asarray(n_steps),
+                    num_accepted_steps=jnp.asarray(n_steps),
+                    num_rejected_steps=jnp.asarray(0),
+                ),
                 errors.any(),
                 jnp.argmax(errors),
                 [
@@ -395,20 +395,6 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                     "ScanAdjoint saves at most two of SaveAt(ts=...) in each step. "
                     "Take more steps or save at fewer times.",
                 ],
-            )
-            y, tprev, tnext, solver_state, controller_state, result, saves, stats = out
-            return dataclasses.replace(
-                state,
-                y=y,
-                tprev=tprev,
-                tnext=tnext,
-                solver_state=solver_state,
-                controller_state=controller_state,
-                result=result,
-                save_state=subs_def.unflatten(saves),
-                num_steps=stats[0],
-                num_accepted_steps=stats[1],
-                num_rejected_steps=stats[2],
             )
 
         return self._loop(

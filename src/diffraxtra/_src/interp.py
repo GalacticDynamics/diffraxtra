@@ -441,8 +441,26 @@ class VectorizedDenseInterpolation(AbstractVectorizedDenseInterpolation):
         >>> vec.evaluate(t).shape
         (3, 4, 2)
 
+        An already vectorized solution is returned as is, if its
+        ``y_batch_ndim`` matches.
+
+        >>> VectorizedDenseInterpolation.apply_to_solution(vec, y_batch_ndim=1) is vec
+        True
+        >>> VectorizedDenseInterpolation.apply_to_solution(vec)
+        Traceback (most recent call last):
+        ...
+        ValueError: the solution is already vectorized with y_batch_ndim=1; got 0
+
         """
-        if soln.interpolation is None or isinstance(soln.interpolation, cls):  # type: ignore[unreachable]
+        if soln.interpolation is None:
+            return soln
+        if isinstance(soln.interpolation, cls):  # type: ignore[unreachable]
+            if soln.interpolation.y_batch_ndim != y_batch_ndim:  # type: ignore[unreachable]
+                msg = (
+                    "the solution is already vectorized with y_batch_ndim="
+                    f"{soln.interpolation.y_batch_ndim}; got {y_batch_ndim}"
+                )
+                raise ValueError(msg)
             return soln
 
         vec_soln: dfx.Solution = eqx.tree_at(

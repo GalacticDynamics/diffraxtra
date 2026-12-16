@@ -721,7 +721,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "diffrax", specifier = ">=0.6.2,<0.8" },
+    { name = "diffrax", specifier = ">=0.7.1,<0.8" },
     { name = "equinox", specifier = ">=0.11.10" },
     { name = "jaxtyping", specifier = ">=0.2.35" },
     { name = "plum-dispatch", specifier = ">=2.5.7" },

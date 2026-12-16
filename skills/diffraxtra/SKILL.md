@@ -282,7 +282,9 @@ def y1(a):
 assert jnp.allclose(jax.hessian(y1)(2.0), jnp.exp(-2.0), atol=1e-3)  # y = exp(-a)
 ```
 
-The `ScanAdjoint` docstring lists what raises an error.
+To save at grid points, use `SaveAt(steps=k)` rather than `SaveAt(ts=...)`: `ts`
+interpolates every step, and `steps=k` saves once per checkpointed block. The
+`ScanAdjoint` docstring lists what raises an error.
 `ScanAdjoint(checkpoint_every=k)` sets how many steps reverse mode recomputes
 per stored state (default `ceil(sqrt(max_steps))`).
 
@@ -408,7 +410,6 @@ compile-time constant everywhere it is used.
 diffraxtra reads `diffrax.diffeqsolve`'s defaults out of its signature at import
 time, so the 4096 that `max_steps="auto"` falls back to, the default `adjoint`,
 and the default `stepsize_controller` are diffrax's values, and change when
-diffrax changes. `diffrax>=0.6.2,<0.8` is the supported range and both ends are
-tested in CI (`ScanAdjoint` uses diffrax's private loop state, hence the cap);
-minimum supported versions follow
+diffrax changes. `diffrax>=0.7.1,<0.8` is the supported range and both ends are
+tested in CI; minimum supported versions follow
 [SPEC 0](https://scientific-python.org/specs/spec-0000/).

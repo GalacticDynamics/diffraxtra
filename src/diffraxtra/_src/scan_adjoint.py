@@ -6,6 +6,7 @@ This module is private. See `diffraxtra` for the public API.
 
 __all__ = ["ScanAdjoint"]  # exported to Public API
 
+import dataclasses
 import functools as ft
 import math
 from typing import Any
@@ -68,12 +69,11 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
 
     The step size controller must be `diffrax.StepTo`, with
     ``max_steps = len(ts) - 1``, or `diffrax.ConstantStepSize`, with
-    ``max_steps = ceil((t1 - t0) / dt0)``, the number of steps diffrax >= 0.7.1
-    takes.
-    `diffraxtra.fixed_steps` builds the `diffrax.StepTo` grid.
+    ``max_steps = ceil((t1 - t0) / dt0)``, the number of steps diffrax takes.
     `diffrax.SaveAt` may ask for ``t0``, ``t1``, ``steps`` and ``ts``, with at
-    most two of ``ts`` in each step. Events, dense output, progress meters and
-    ``made_jump`` raise an error.
+    most two of ``ts`` in each step. To save at grid points, ``steps=k`` is
+    faster than ``ts``, which interpolates. Events, dense output, progress
+    meters and ``made_jump`` raise an error.
 
     A failed step, such as an implicit solver's root find, sets ``result`` as
     in diffrax, so ``throw=True`` raises. Unlike diffrax, the scan keeps
@@ -100,7 +100,6 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     Array(0.135, dtype=float64)
 
     ``y(1) = exp(-a)``, so its second derivative in ``a`` is ``exp(-a)`` too.
-    `jax.hessian` is forward mode over reverse mode.
 
     >>> jax.hessian(y1)(2.0).round(3)
     Array(0.135, dtype=float64...)
@@ -120,7 +119,8 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
 
     #: Steps per checkpointed block of the scan. Reverse mode stores the state
     #: at the start of each block and recomputes the steps inside it. ``None``
-    #: means ``ceil(sqrt(max_steps))``.
+    #: means ``ceil(sqrt(max_steps))``, or with ``SaveAt(steps=k)`` a divisor
+    #: of ``k`` near it, so that each block saves at most once, at its end.
     checkpoint_every: int | None = eqx.field(default=None, static=True)
 
     def __check_init__(self) -> None:
@@ -188,7 +188,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             raise ValueError(msg)
 
         if isinstance(stepsize_controller, dfx.ConstantStepSize):
-            # diffrax >= 0.7.1 counts the steps of ConstantStepSize like this.
+            # diffrax counts the steps of ConstantStepSize like this.
             n = jnp.ceil((t1 - t0) / eqxi.nextafter(dt0))
             y = eqx.error_if(
                 init_state.y,
@@ -215,6 +215,17 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
 
         subs = jax.tree.leaves(saveat.subs, is_leaf=_is_subsaveat)
         subs_def: Any = jax.tree.structure(saveat.subs, is_leaf=_is_subsaveat)
+        # Saves every k steps fall on block ends when the block size divides k.
+        # Then a block saves once, instead of every step offering a save.
+        every = [int(sub.steps) for sub in subs if sub.steps and sub.ts is None]
+        if every and self.checkpoint_every is None:
+            k = math.gcd(*every)
+            d = max(d for d in range(1, min(k, block_size) + 1) if k % d == 0)
+            block_size = d if 2 * d >= block_size else block_size
+        at_end = [
+            bool(sub.steps) and sub.ts is None and int(sub.steps) % block_size == 0
+            for sub in subs
+        ]
 
         def step(  # pylint: disable=too-many-locals
             carry: tuple[Any, ...], k: jax.Array
@@ -222,8 +233,6 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             y0, tprev, tnext, solver_state, controller_state, result, ts_index, bad = (
                 carry
             )
-            # End exactly at t1. diffrax < 0.7.1 leaves the last time to its loop.
-            tnext = jnp.where(k == n_steps - 1, t1, tnext)
             y1, _, dense_info, solver_state, solver_result = solver.step(
                 terms, tprev, tnext, y0, args, solver_state, made_jump=False
             )
@@ -257,7 +266,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                     # A third save time in this step would be saved late.
                     i = ts_index[j]
                     bad = bad | ((i <= last) & (sub.ts[jnp.minimum(i, last)] <= tnext))
-                if sub.steps:
+                if sub.steps and not at_end[j]:
                     pred = (k + 1) % sub.steps == 0
                     cands.append((pred, tnext, sub.fn(tnext, y1, args)))
                 rows.append(
@@ -267,13 +276,18 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             return (*carry, ts_index, bad), rows
 
         # ponytail: reverse mode stores the save buffers at every block start,
-        # about sqrt(max_steps) copies. Emit `SaveAt(steps=...)` rows as scan
-        # outputs instead if that memory matters.
+        # about sqrt(max_steps) copies. Keep the block-end saves out of the carry
+        # if that memory matters.
         @ft.partial(jax.checkpoint, prevent_cse=False)
-        def block(carry: Any, ks: jax.Array) -> tuple[Any, None]:
+        def block(carry: Any, ks: jax.Array) -> tuple[Any, list[Any]]:
             inner, saves = carry
             inner, rows = jax.lax.scan(step, inner, ks)
-            return (inner, list(map(_write, saves, rows))), None
+            y, t, k = inner[0], inner[1], ks[-1]
+            ends = [
+                ((k + 1) % sub.steps == 0, t, sub.fn(t, y, args)) if e else None
+                for sub, e in zip(subs, at_end, strict=True)
+            ]
+            return (inner, list(map(_write, saves, rows))), ends
 
         def scan(cond_fun: Any, body_fun: Any, state: Any, **_: Any) -> Any:
             # Replaces diffrax's outer while loop. diffrax has already saved t0
@@ -294,12 +308,29 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             ks = jnp.arange(n_steps)
             n_blocks, remainder = divmod(n_steps, block_size)
             split = n_blocks * block_size
-            carry, _ = jax.lax.scan(
+            carry, ends = jax.lax.scan(
                 block, carry, ks[:split].reshape(n_blocks, block_size)
             )
             if remainder:
-                carry, _ = block(carry, ks[split:])
-            (y, *rest, ts_index, bad), saves = carry
+                carry, last = block(carry, ks[split:])
+                ends = jax.tree.map(lambda a, b: jnp.concat([a, b[None]]), ends, last)
+            (
+                (
+                    y,
+                    tprev,
+                    tnext,
+                    solver_state,
+                    controller_state,
+                    result,
+                    ts_index,
+                    bad,
+                ),
+                (saves),
+            ) = carry
+            saves = [
+                _write(ss, jax.tree.map(lambda x: x[:, None], e))
+                for ss, e in zip(saves, ends, strict=True)
+            ]
             # On the saves too: an error check on an unused value is dropped.
             y, saves = eqx.error_if(
                 (y, saves),
@@ -308,32 +339,21 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                 "Take more steps or save at fewer times.",
             )
             saves = [
-                eqx.tree_at(lambda s: s.saveat_ts_index, ss, i)
+                dataclasses.replace(ss, saveat_ts_index=i)
                 for ss, i in zip(saves, ts_index, strict=True)
             ]
-            return eqx.tree_at(
-                lambda s: (
-                    s.y,
-                    s.tprev,
-                    s.tnext,
-                    s.solver_state,
-                    s.controller_state,
-                    s.result,
-                    s.save_state,
-                    s.num_steps,
-                    s.num_accepted_steps,
-                    s.num_rejected_steps,
-                ),
+            return dataclasses.replace(
                 state,
-                (
-                    y,
-                    *rest,
-                    subs_def.unflatten(saves),
-                    jnp.asarray(n_steps),
-                    jnp.asarray(n_steps),
-                    jnp.asarray(0),
-                ),
-                is_leaf=_is_none,
+                y=y,
+                tprev=tprev,
+                tnext=tnext,
+                solver_state=solver_state,
+                controller_state=controller_state,
+                result=result,
+                save_state=subs_def.unflatten(saves),
+                num_steps=jnp.asarray(n_steps),
+                num_accepted_steps=jnp.asarray(n_steps),
+                num_rejected_steps=jnp.asarray(0),
             )
 
         return self._loop(

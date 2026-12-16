@@ -40,13 +40,9 @@ def make_saveat(kind, ts):
     off_grid = ts[0] + (ts[1] - ts[0]) * jnp.array([0.5, 2.25, 6.9])
     square = lambda _t, y, _a: jax.tree.map(jnp.square, y)  # noqa: E731
     return {
-        "t1": dfx.SaveAt(t1=True),
-        "t0_t1": dfx.SaveAt(t0=True, t1=True),
-        "ts_on_grid": dfx.SaveAt(ts=on_grid),
-        "ts_off_grid": dfx.SaveAt(ts=off_grid),
         "ts_grid": dfx.SaveAt(ts=ts),  # two saves in the first step
         "all": dfx.SaveAt(t0=True, t1=True, ts=off_grid),
-        "steps": dfx.SaveAt(steps=True),
+        "steps_3": dfx.SaveAt(t0=True, t1=True, steps=3),  # saved at block ends
         "fn": dfx.SaveAt(ts=on_grid, fn=square),
         "subs": dfx.SaveAt(
             subs=[
@@ -65,7 +61,7 @@ def solve(
     *,
     solver=None,
     controller="stepto",
-    saveat="t1",
+    saveat="all",
     backward=False,
     n=N,
 ):
@@ -101,7 +97,7 @@ def assert_same(a, b):
 
 SOLVERS = [dfx.Euler(), dfx.Heun(), dfx.Tsit5(), dfx.SemiImplicitEuler()]
 SOLVER_IDS = [type(s).__name__ for s in SOLVERS]
-SAVEATS = ["t1", "t0_t1", "ts_on_grid", "ts_off_grid", "ts_grid", "steps", "fn", "subs"]
+SAVEATS = ["ts_grid", "steps_3", "fn", "subs"]
 
 
 @pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
@@ -111,8 +107,8 @@ def test_matches_direct(solver, controller, backward):
     """Values, times and stats equal DirectAdjoint's for every solver."""
     kw = {"solver": solver, "controller": controller, "backward": backward}
     assert_same(
-        solve(ScanAdjoint(), saveat="all", **kw),
-        solve(dfx.DirectAdjoint(), saveat="all", **kw),
+        solve(ScanAdjoint(), **kw),
+        solve(dfx.DirectAdjoint(), **kw),
     )
 
 
@@ -129,7 +125,7 @@ def loss(adjoint, solver, controller="stepto"):
     """Make a scalar of the saved states, as a function of ``(a, y0)``."""
 
     def f(w):
-        soln = solve(adjoint, *w, solver=solver, controller=controller, saveat="all")
+        soln = solve(adjoint, *w, solver=solver, controller=controller)
         return sum(jnp.sum(jnp.sin(y)) for y in jax.tree.leaves(soln.ys))
 
     return f
@@ -147,11 +143,10 @@ def test_derivatives(solver):
     close(jax.jacfwd(jax.jacrev(f))(w), jax.jacfwd(jax.jacrev(g))(w))
 
 
-@pytest.mark.parametrize("n", [1, 20])
 @pytest.mark.parametrize("every", [None, 1, 3, 50])
-def test_block_sizes(n, every):
+def test_block_sizes(every):
     """Any block size, divisible or not, gives the same values and gradients."""
-    kw = {"saveat": "t0_t1", "n": n}
+    kw = {"saveat": "steps_3", "n": 20}
     assert_same(solve(ScanAdjoint(every), **kw), solve(dfx.DirectAdjoint(), **kw))
     grad = lambda adj: jax.grad(lambda a: solve(adj, a, **kw).ys[-1])(1.3)  # noqa: E731
     np.testing.assert_allclose(

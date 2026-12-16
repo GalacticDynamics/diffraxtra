@@ -124,12 +124,10 @@ def fixed_steps(
     """
     n_steps = operator.index(n_steps)
     if n_steps < 1:
-        msg = f"n_steps must be at least 1, got {n_steps}"
-        raise ValueError(msg)
+        raise ValueError(f"n_steps must be at least 1, got {n_steps}")
     if jnp.ndim(t0) or jnp.ndim(dt):
-        msg = (
+        raise ValueError(
             f"t0 and dt must be scalars, got shapes {jnp.shape(t0)} and {jnp.shape(dt)}"
         )
-        raise ValueError(msg)
     grid = _barrier(t0 + dt * jnp.arange(n_steps + 1))
     return grid[0], grid[-1], dfx.StepTo(ts=grid), n_steps

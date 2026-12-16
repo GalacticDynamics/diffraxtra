@@ -1,11 +1,13 @@
 # diffraxtra — Agent Instructions
 
-`diffraxtra` is two extras for [`diffrax`](https://docs.kidger.site/diffrax/):
+`diffraxtra` is a few extras for [`diffrax`](https://docs.kidger.site/diffrax/):
 `DiffEqSolver`, an `equinox.Module` that pre-configures `diffrax.diffeqsolve`
-behind a callable object, and `VectorizedDenseInterpolation`, which makes the
+behind a callable object; `VectorizedDenseInterpolation`, which makes the
 `diffrax.DenseInterpolation` produced by a batched solve evaluable at
-arbitrarily-shaped arrays of times. A small helper, `fixed_steps`, builds a
-`diffrax.StepTo` grid for a fixed number of steps.
+arbitrarily-shaped arrays of times; and `ScanAdjoint`, a
+`diffrax.AbstractAdjoint` that runs a fixed-step solve as a block-checkpointed
+`lax.scan`. A small helper, `fixed_steps`, builds a `diffrax.StepTo` grid for a
+fixed number of steps.
 
 The design goal is to extend diffrax without diverging from it: follow diffrax's
 own API conventions, keep dependencies minimal, and keep every object a PyTree
@@ -35,19 +37,20 @@ new session needs its group to exist.
 
 ## Architecture
 
-The public API is the five names re-exported from
+The public API is the seven names re-exported from
 [src/diffraxtra/\_\_init\_\_.py](src/diffraxtra/__init__.py); everything else
 lives under `src/diffraxtra/_src/` and is private. Each public class is an
 abstract/`@final` pair of `equinox.Module`s, with `eqx.AbstractVar` fields on
 the ABC.
 
-| Module                                                   | Provides                                                                                                                                                                                                           |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [\_src/diffeq_abc.py](src/diffraxtra/_src/diffeq_abc.py) | `AbstractDiffEqSolver`: the five `AbstractVar` fields, the plum-dispatched `__call__` pair that forwards to `dfx.diffeqsolve`, the `params` signature scrape, and four `from_` overloads                           |
-| [\_src/diffeq.py](src/diffraxtra/_src/diffeq.py)         | `DiffEqSolver`: the `@final` concrete module, plus the `default_stepsize_controller` / `default_max_steps` / `default_adjoint` re-exports                                                                          |
-| [\_src/interp.py](src/diffraxtra/_src/interp.py)         | `AbstractVectorizedDenseInterpolation` and `VectorizedDenseInterpolation`: the batch-flattening `__init__`, the doubly-vmapped `evaluate`, the `DenseInterpolation` property forwards, and three `from_` overloads |
-| [\_src/steps.py](src/diffraxtra/_src/steps.py)           | `fixed_steps`: the `optimization_barrier`-wrapped `StepTo` grid and `(t0, t1, StepTo, max_steps)`                                                                                                                  |
-| [conftest.py](conftest.py)                               | sybil collection and x64                                                                                                                                                                                           |
+| Module                                                       | Provides                                                                                                                                                                                                           |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [\_src/diffeq_abc.py](src/diffraxtra/_src/diffeq_abc.py)     | `AbstractDiffEqSolver`: the five `AbstractVar` fields, the plum-dispatched `__call__` pair that forwards to `dfx.diffeqsolve`, the `params` signature scrape, and four `from_` overloads                           |
+| [\_src/diffeq.py](src/diffraxtra/_src/diffeq.py)             | `DiffEqSolver`: the `@final` concrete module, plus the `default_stepsize_controller` / `default_max_steps` / `default_adjoint` re-exports                                                                          |
+| [\_src/interp.py](src/diffraxtra/_src/interp.py)             | `AbstractVectorizedDenseInterpolation` and `VectorizedDenseInterpolation`: the batch-flattening `__init__`, the doubly-vmapped `evaluate`, the `DenseInterpolation` property forwards, and three `from_` overloads |
+| [\_src/steps.py](src/diffraxtra/_src/steps.py)               | `fixed_steps`: the `optimization_barrier`-wrapped `StepTo` grid and `(t0, t1, StepTo, max_steps)`                                                                                                                  |
+| [\_src/scan_adjoint.py](src/diffraxtra/_src/scan_adjoint.py) | `ScanAdjoint`: a `diffrax.AbstractAdjoint` (not an abstract/final pair) whose `loop` swaps diffrax's outer while loop for a block-checkpointed `lax.scan`                                                          |
+| [conftest.py](conftest.py)                                   | sybil collection and x64                                                                                                                                                                                           |
 
 `__call__` is **two** methods: a `@dispatch`ed positional one on the class, and
 a keyword-only overload registered underneath as
@@ -77,8 +80,10 @@ on us.
 
 ## Doctests are the test suite
 
-`tests/` holds exactly one test — the version check. Everything else collected
-is an example run by [sybil](https://sybil.readthedocs.io) from
+`tests/` holds the version check, `subsample` regression tests, and
+[tests/test_scan_adjoint.py](tests/test_scan_adjoint.py), which checks
+`ScanAdjoint` against `diffrax.DirectAdjoint`. Everything else collected is an
+example run by [sybil](https://sybil.readthedocs.io) from
 [conftest.py](conftest.py); `testpaths` is `README.md`, `src/`, `skills/`,
 `tests/`.
 
@@ -137,6 +142,14 @@ is an example run by [sybil](https://sybil.readthedocs.io) from
   dependency that only publishes an old sdist can break the job during install,
   before a single test runs — hence the transitive lower bounds in
   `constraint-dependencies`.
+- **`ScanAdjoint` reaches into diffrax's private loop.** It replaces the
+  `outer_while_loop` that `diffrax._integrate.loop` takes, and hands back
+  diffrax's private `State` and `SaveState`. That is why `pyproject.toml` caps
+  `diffrax<0.8`. Before raising the cap, read the new `loop`, `State` and
+  `SaveState`, then run `tests/test_scan_adjoint.py` against the oldest and the
+  newest diffrax. Its tests require the same saved times and step counts as
+  `DirectAdjoint`, and values within a few ULPs, so any change to diffrax's step
+  arithmetic shows up there.
 - **Commits use gitmoji** plus conventional commits (`cz_gitmoji`): `✨ feat:`,
   `🐛 fix:`, `📝 docs:`, `💥 boom:`. Match the existing log.
 - **When working from a fork, PRs land on `upstream`, not `origin`.** Check
@@ -154,7 +167,7 @@ is an example run by [sybil](https://sybil.readthedocs.io) from
 
 ## Dependencies
 
-`diffrax>=0.7.1`, `equinox>=0.11.10`, `jaxtyping>=0.2.35`,
+`diffrax>=0.7.1,<0.8`, `equinox>=0.11.10`, `jaxtyping>=0.2.35`,
 `plum-dispatch>=2.5.7`, `typing_extensions>=4.12.2`; Python >=3.11. Minimum
 supported versions follow
 [SPEC 0](https://scientific-python.org/specs/spec-0000/).

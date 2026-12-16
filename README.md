@@ -24,6 +24,8 @@ Extras for [diffrax][diffrax-link].
 - `VectorizedDenseInterpolation`: a vectorized form of
   `diffrax.DenseInterpolation` that works on batched results from
   `diffrax.diffeqsolve`.
+- `ScanAdjoint`: a `diffrax` adjoint that runs fixed-step solves as a
+  `jax.lax.scan`, with both reverse- and forward-mode autodiff.
 
 For example,
 
@@ -212,6 +214,48 @@ itself, so you can drop the fourth value.
 Array([0.05], dtype=float64)
 
 ```
+
+### `ScanAdjoint`
+
+`ScanAdjoint` runs a fixed-step solve as a block-checkpointed `jax.lax.scan`. It
+takes the same steps as `diffrax.DirectAdjoint`, gives the same values to within
+a few ULPs, and supports both autodiff modes.
+
+```pycon
+>>> import jax
+>>> from diffraxtra import ScanAdjoint
+>>> t0, t1, stepto, _ = fixed_steps(0.0, 0.1, 30)
+>>> solver = DiffEqSolver(dfx.Tsit5(), stepsize_controller=stepto,
+...                       adjoint=ScanAdjoint())
+>>> jax.grad(lambda y0: solver(term, t0, t1, None, y0).ys[-1])(1.0).round(3)
+Array(0.05, dtype=float64...)
+
+```
+
+`max_steps` must be the exact number of steps, which `DiffEqSolver` sets by
+itself for a `diffrax.StepTo` grid. The `ScanAdjoint` docstring lists what it
+supports and what raises an error.
+
+The saves you ask for change how much work each step does. Saving only `t0` and
+`t1` adds none. To save at grid points, use `SaveAt(steps=k)`. When the
+checkpoint block size divides `k`, those saves are made at block ends and the
+steps do no extra work. By default `ScanAdjoint` picks such a block size when
+`k` has a divisor near `sqrt(max_steps)`. `SaveAt(ts=...)` does the most work,
+because every step evaluates its interpolant at the next two save times. Keep it
+for times off the grid.
+
+```pycon
+>>> soln = solver(term, t0, t1, None, 1.0, saveat=dfx.SaveAt(t0=True, steps=10))
+>>> soln.ts
+Array([0., 1., 2., 3.], dtype=float64)
+
+```
+
+`ScanAdjoint` is usually faster than `diffrax.DirectAdjoint` under reverse mode
+and `jax.hessian`. A solve that only runs forward can be slower. Next to a
+hand-written `jax.lax.scan` over the solver's `step`, it also runs diffrax's
+step size controller and state bookkeeping each step, which shows most when the
+vector field is cheap.
 
 ### `VectorizedDenseInterpolation`
 

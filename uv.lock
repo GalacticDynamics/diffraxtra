@@ -678,6 +678,9 @@ source = { editable = "." }
 dependencies = [
     { name = "diffrax" },
     { name = "equinox" },
+    { name = "jax", version = "0.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "jax", version = "0.11.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "jaxmore" },
     { name = "jaxtyping" },
     { name = "plum-dispatch" },
     { name = "typing-extensions" },
@@ -723,6 +726,8 @@ test = [
 requires-dist = [
     { name = "diffrax", specifier = ">=0.7.1,<0.8" },
     { name = "equinox", specifier = ">=0.11.10" },
+    { name = "jax", specifier = ">=0.7.2" },
+    { name = "jaxmore", specifier = ">=0.5" },
     { name = "jaxtyping", specifier = ">=0.2.35" },
     { name = "plum-dispatch", specifier = ">=2.5.7" },
     { name = "typing-extensions", specifier = ">=4.12.2" },
@@ -1015,6 +1020,21 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/8f/17/bbc0a38d2d560c92e1dd123d293ec2f78e24a843baa13238fd361e7ab370/jaxlib-0.11.1-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:d3945259807c26d231a2b61a63f4b6f1058f6519803b9bcc55ea2f1ae6a13108", size = 63263361, upload-time = "2026-08-17T20:31:20.369Z" },
     { url = "https://files.pythonhosted.org/packages/97/5b/819e20e911ba4eae21f96ec808a97605383d519d605276914a2b0fb8ef2a/jaxlib-0.11.1-cp315-cp315t-manylinux_2_27_aarch64.whl", hash = "sha256:3bce7f70714ed7e1967b9725e67c0aa3e111ca7e0dc7434c5d7d1e2047a8de26", size = 82868605, upload-time = "2026-08-17T20:31:23.805Z" },
     { url = "https://files.pythonhosted.org/packages/8c/e7/9593d22d398b66dae5fab17f961ed16ce7acfe11425276a6d2a0200d97ff/jaxlib-0.11.1-cp315-cp315t-manylinux_2_27_x86_64.whl", hash = "sha256:a3064a14d47f03b777454667bc8bf0a7c2d506714fe108adacf734f63cd7a5ae", size = 87998599, upload-time = "2026-08-17T20:31:27.376Z" },
+]
+
+[[package]]
+name = "jaxmore"
+version = "0.7.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "jax", version = "0.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "jax", version = "0.11.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "jaxtyping" },
+    { name = "optional-dependencies" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/23/f2/6be9236a6773d967ca9c2cd71edb411eac5cced304002a7c0ac03803163f/jaxmore-0.7.0.tar.gz", hash = "sha256:9fafeb238513317bb7cc3ed8e343e26849fe908b69c33bfb5196f7867081ecfd", size = 202328, upload-time = "2026-12-09T16:10:12.211Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/62/ee/73e34dbc1467cada5273f9909b4b78a995fafd09c7779fdd71ac5440b556/jaxmore-0.7.0-py3-none-any.whl", hash = "sha256:4526c7e7fbb75b6e350448f79c6c28ca761567751480ce626d8f696ff36333c9", size = 55625, upload-time = "2026-12-09T16:10:10.878Z" },
 ]
 
 [[package]]
@@ -1673,6 +1693,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/5c/0b/3bdc0e698cb0d264e5dca0b5bb171342a950a43fa6e046d8c57189298422/optimistix-0.1.0.tar.gz", hash = "sha256:f05c9104748e87e1dc10a0b4a2be94e427f98c3eab0b1d41ea24a593d76be03d", size = 70164, upload-time = "2026-02-16T13:35:43.991Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/63/53/6a81a6ebb1739f19c32002139719d4ee021a349d5bdbe066910feed327a1/optimistix-0.1.0-py3-none-any.whl", hash = "sha256:c8edda7bf7fe48839c93fcd72bce750c950ed9f7033158303150b7ab395add81", size = 101740, upload-time = "2026-02-16T13:35:42.971Z" },
+]
+
+[[package]]
+name = "optional-dependencies"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "packaging" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/cd/89/67e3cbc57a0869231b589b39f8606c98bba81b91f3b72bd56be99040aa78/optional_dependencies-0.5.0.tar.gz", hash = "sha256:05edd224eaf1b7531a6e2ead85de2698dbc2f5edba445533dd7722f160602251", size = 80533, upload-time = "2026-08-07T00:40:23.063Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ba/81/aea272ab6faa04addb1045d54dece562a56e13200dd200d0cf71b034f7c9/optional_dependencies-0.5.0-py3-none-any.whl", hash = "sha256:320eb33710e5a38efc536141277c3d0da48a093aecfb15e3a7dc9491669c0821", size = 10102, upload-time = "2026-08-07T00:40:21.689Z" },
 ]
 
 [[package]]

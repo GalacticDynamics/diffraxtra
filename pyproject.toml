@@ -28,6 +28,8 @@
   dependencies = [
     "diffrax>=0.7.1,<0.8",
     "equinox>=0.11.10",
+    "jax>=0.7.2",
+    "jaxmore>=0.5",
     "jaxtyping>=0.2.35",
     "plum-dispatch>=2.5.7",
     "typing_extensions>=4.12.2",

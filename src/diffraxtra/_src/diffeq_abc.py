@@ -20,10 +20,13 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 import diffrax as dfx
 import equinox as eqx
+import jax.numpy as jnp
+import jaxmore.loop_strategies as lstrat
 import numpy as np
 from jaxtyping import Array, ArrayLike, Bool, PyTree, Real
 from plum import dispatch
 
+from .batching import solve_batched
 from .interp import VectorizedDenseInterpolation
 
 if TYPE_CHECKING:
@@ -34,6 +37,7 @@ else:
     _MISSING_TYPE = type(MISSING)  # pylint: disable=invalid-name
 
 RealSz0Like: TypeAlias = Real[int | float | Array | np.ndarray[Any, Any], ""]
+RealLike: TypeAlias = Real[int | float | Array | np.ndarray[Any, Any], "..."]
 BoolSz0Like: TypeAlias = Bool[ArrayLike, ""]
 
 
@@ -135,6 +139,17 @@ class AbstractDiffEqSolver(eqx.Module):
     #: so you can override the `max_steps` argument when calling `DiffEqSolver`
     max_steps: eqx.AbstractVar[MaxStepsLike]
 
+    #: How to solve a batch: `~jaxmore.loop_strategies.NoLoop` solves it as one
+    #: system, with one step-size controller; ``VMap``, ``Vectorize`` and
+    #: ``Scan`` solve each element on its own; ``Determine`` does the latter
+    #: only when one solve is impossible (batched ``t0`` or ``t1``). This field
+    #: is the only way to choose; for one call, use
+    #: ``dataclasses.replace(solver, loop_strategy=...)``. A batch is declared
+    #: with the ``y0_core_ndim`` argument of the call.
+    loop_strategy: type[lstrat.AbstractLoopStrategy] = eqx.field(
+        default=lstrat.NoLoop, static=True
+    )
+
     # -------------------------------------------
 
     # @ft.partial(quax.quaxify)  # TODO: so don't need to strip units
@@ -144,8 +159,8 @@ class AbstractDiffEqSolver(eqx.Module):
         self: "AbstractDiffEqSolver",
         terms: PyTree[dfx.AbstractTerm],
         /,
-        t0: RealSz0Like,
-        t1: RealSz0Like,
+        t0: RealLike,
+        t1: RealLike,
         dt0: RealSz0Like | None,
         y0: PyTree[ArrayLike],
         args: PyTree[Any] = None,
@@ -161,6 +176,7 @@ class AbstractDiffEqSolver(eqx.Module):
         made_jump: BoolSz0Like | None = None,
         # Extra options
         vectorize_interpolation: bool = False,
+        y0_core_ndim: int | PyTree[int] | None = None,
     ) -> dfx.Solution:
         """Solve a differential equation.
 
@@ -188,6 +204,11 @@ class AbstractDiffEqSolver(eqx.Module):
 
             vectorize_interpolation: whether to vectorize the interpolation
                 using `VectorizedDenseInterpolation`.
+            y0_core_ndim: the number of trailing dims of each ``y0`` leaf that
+                belong to one element (an int for every leaf, or a pytree of
+                ints like ``y0``). The leading dims, broadcast with the shapes
+                of ``t0`` and ``t1``, are the batch. Giving it solves with
+                ``loop_strategy`` and returns the solution batch-first.
 
         """
         # Parse `max_steps`, allowing for it to be overridden.
@@ -203,6 +224,33 @@ class AbstractDiffEqSolver(eqx.Module):
             )
         # Parse `event`, allowing for it to be overridden.
         event = self.event if event is MISSING else event
+
+        # A declared batch, a per-element strategy or batched times go through
+        # the loop strategy.
+        if (
+            y0_core_ndim is not None
+            or self.loop_strategy not in (lstrat.NoLoop, lstrat.Determine)
+            or jnp.ndim(t0) > 0
+            or jnp.ndim(t1) > 0
+        ):
+            return solve_batched(
+                self,
+                terms,
+                t0,
+                t1,
+                dt0,
+                y0,
+                args,
+                y0_core_ndim=y0_core_ndim,
+                saveat=saveat,
+                event=event,
+                max_steps=max_steps,
+                throw=throw,
+                progress_meter=progress_meter,
+                solver_state=solver_state,
+                controller_state=controller_state,
+                made_jump=made_jump,
+            )
 
         # Solve with `diffrax.diffeqsolve`, using the `DiffEqSolver`'s `solver`,
         # `stepsize_controller` and `adjoint`.

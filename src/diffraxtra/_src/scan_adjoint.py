@@ -68,9 +68,10 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     and supports both reverse- and forward-mode autodiff, so ``jax.hessian``
     works, like `diffrax.DirectAdjoint`. The saved times and step counts
     equal `diffrax.DirectAdjoint`'s, and the values agree to within a few
-    ULPs, since XLA compiles the two loops differently. (diffrax snaps a step
-    end within 100 ULPs of ``t1`` to ``t1`` and stops there, so a grid with a
-    step end that close before the last step raises an error here.)
+    ULPs, since XLA compiles the two loops differently. (diffrax moves the end
+    of a step other than the first and the last to ``t1`` when it is within
+    100 ULPs of ``t1``. ScanAdjoint takes the steps as given, so it raises an
+    error there instead.)
 
     The step size controller must be `diffrax.StepTo`, with
     ``max_steps = len(ts) - 1``, or `diffrax.ConstantStepSize`, with
@@ -367,19 +368,22 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             ]
             # On every output: an error check on an unused value is dropped.
             errors = jnp.stack([bad_count, early, bad])
-            return eqx.branched_error_if(
-                dataclasses.replace(
-                    state,
-                    y=y,
-                    tprev=tprev,
-                    tnext=tnext,
-                    solver_state=solver_state,
-                    controller_state=controller_state,
-                    result=result,
-                    save_state=subs_def.unflatten(saves),
-                    num_steps=jnp.asarray(n_steps),
-                    num_accepted_steps=jnp.asarray(n_steps),
-                    num_rejected_steps=jnp.asarray(0),
+            out, one = eqx.branched_error_if(
+                (
+                    dataclasses.replace(
+                        state,
+                        y=y,
+                        tprev=tprev,
+                        tnext=tnext,
+                        solver_state=solver_state,
+                        controller_state=controller_state,
+                        result=result,
+                        save_state=subs_def.unflatten(saves),
+                        num_steps=jnp.asarray(n_steps),
+                        num_accepted_steps=jnp.asarray(n_steps),
+                        num_rejected_steps=jnp.asarray(0),
+                    ),
+                    jnp.ones((), tprev.dtype),
                 ),
                 errors.any(),
                 jnp.argmax(errors),
@@ -389,12 +393,21 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                     "and a dt0 for which rounding does not change that count. "
                     "diffraxtra.fixed_steps makes a diffrax.StepTo grid for an "
                     "exact number of steps.",
-                    "ScanAdjoint takes exactly max_steps steps, but a step before "
-                    "the last ends within 100 ULPs of t1, where diffrax would snap "
-                    "to t1 and stop. Take fewer, larger steps near t1.",
+                    "ScanAdjoint takes exactly max_steps steps, but a step other "
+                    "than the first and the last ends within 100 ULPs of t1, which "
+                    "diffrax would move to t1. Take fewer, larger steps near t1.",
                     "ScanAdjoint saves at most two of SaveAt(ts=...) in each step. "
                     "Take more steps or save at fewer times.",
                 ],
+            )
+            # error_if passes tangents and cotangents through unchecked, so under
+            # jit a derivative alone would skip it. Multiplying by the checked 1
+            # makes them depend on it and changes no value.
+            return jax.tree.map(
+                lambda x: x * one.astype(x.real.dtype)
+                if eqx.is_inexact_array(x)
+                else x,
+                out,
             )
 
         return self._loop(

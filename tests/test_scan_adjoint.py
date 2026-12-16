@@ -1,6 +1,7 @@
 """`ScanAdjoint` must match `DirectAdjoint`."""
 
 import functools as ft
+import re
 
 import diffrax as dfx
 import jax
@@ -396,34 +397,70 @@ def test_constant_step_count_changed_by_rounding_raises(t0, t1, dt0, max_steps):
         )  # fmt: skip
 
 
-def test_step_end_near_t1_raises():
-    """Diffrax snaps a step end within 100 ULPs of t1 to t1 and stops early."""
-    near = ft.reduce(lambda t, _: np.nextafter(t, 0.0), range(50), 1.0)
-    with pytest.raises(Exception, match="100 ULPs"):
-        dfx.diffeqsolve(
-            dfx.ODETerm(decay), dfx.Euler(), 0.0, 1.0, None, 1.0, args=1.0,
-            stepsize_controller=dfx.StepTo(jnp.array([0.0, 0.5, near, 1.0])),
-            max_steps=3, adjoint=ScanAdjoint(), throw=False,
-        )  # fmt: skip
+# Solves diffrax runs differently from ScanAdjoint, as keyword arguments, with
+# the message ScanAdjoint raises.
+_NEAR_T1 = ft.reduce(lambda t, _: np.nextafter(t, 0.0), range(50), 1.0)
+RUNTIME_ERRORS = {
+    # diffrax takes 4 steps here.
+    "count": ({"dt0": 1 / 3 - 1e-9, "max_steps": 3}, "ConstantStepSize"),
+    # diffrax moves the second step's end to t1.
+    "near-t1": (
+        {
+            "stepsize_controller": dfx.StepTo(jnp.array([0.0, 0.5, _NEAR_T1, 1.0])),
+            "max_steps": 3,
+        },
+        "100 ULPs",
+    ),
+    "three-ts": (
+        {
+            "dt0": 0.5,
+            "max_steps": 2,
+            "saveat": dfx.SaveAt(ts=jnp.array([0.1, 0.2, 0.3, 1.0])),
+        },
+        "two of SaveAt",
+    ),
+}
+TRANSFORMS = {
+    "primal": lambda f: f,
+    "grad": jax.grad,
+    "jvp": lambda f: lambda p: jax.jvp(f, (p,), (1.0,))[1],
+    "vjp": lambda f: lambda p: jax.vjp(f, p)[1](1.0),
+    "hessian": jax.hessian,
+    "vmap-grad": lambda f: lambda p: jax.vmap(jax.grad(f))(jnp.stack([p, p])),
+}
 
 
-@pytest.mark.parametrize(
-    "output", [lambda s: s.ts, lambda s: s.stats["num_steps"]], ids=["ts", "stats"]
-)
-def test_error_reaches_every_output(output):
-    """Under jit, an error raises even when y is not used."""
+@pytest.mark.parametrize("case", RUNTIME_ERRORS)
+@pytest.mark.parametrize("transform", TRANSFORMS)
+@pytest.mark.parametrize("loss", ["linear", "square"])
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_runtime_errors_under_every_transform(case, transform, loss, jit):
+    """Each transform raises or agrees with DirectAdjoint, even without values.
 
-    @jax.jit
-    def f():
-        # diffrax takes 4 steps here.
-        soln = dfx.diffeqsolve(
-            dfx.ODETerm(decay), dfx.Euler(), 0.0, 1.0, 1 / 3 - 1e-9, 1.0,
-            args=1.0, max_steps=3, adjoint=ScanAdjoint(), throw=False,
-        )  # fmt: skip
-        return output(soln)
+    A transform that needs no values at all, such as the Hessian of a loss
+    linear in y0, gives the same answer as DirectAdjoint without the check.
+    """
+    kw, match = RUNTIME_ERRORS[case]
 
-    with pytest.raises(Exception, match="ConstantStepSize"):
-        f()
+    def run(adjoint, max_steps):
+        def f(y0):
+            soln = dfx.diffeqsolve(
+                dfx.ODETerm(decay), dfx.Euler(), 0.0, 1.0, kw.get("dt0"), y0,
+                args=1.3, adjoint=adjoint, throw=False,
+                **{k: v for k, v in kw.items() if k not in ("dt0", "max_steps")},
+                max_steps=max_steps,
+            )  # fmt: skip
+            return jnp.sum(soln.ys if loss == "linear" else soln.ys**2)
+
+        g = TRANSFORMS[transform](f)
+        return (jax.jit(g) if jit else g)(1.0)
+
+    try:
+        out = run(ScanAdjoint(), kw["max_steps"])
+    except Exception as e:  # noqa: BLE001
+        assert re.search(match, str(e))  # noqa: PT017
+        return
+    np.testing.assert_allclose(out, run(dfx.DirectAdjoint(), 16), rtol=1e-12)
 
 
 def test_integer_grid():

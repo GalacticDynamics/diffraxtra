@@ -235,12 +235,9 @@ Array(0.05, dtype=float64...)
 
 ```
 
-The controller must be a `diffrax.StepTo` with `max_steps = len(ts) - 1`, which
-`DiffEqSolver` sets by itself, or a `diffrax.ConstantStepSize` with
-`max_steps = ceil((t1 - t0) / dt0)`. `SaveAt` can ask for `t0`, `t1`, `steps`
-and `ts`, with at most one of `ts` in each step. Events, dense output and
-progress meters raise an error. `ScanAdjoint` relies on diffrax's private loop
-state, so diffraxtra pins the diffrax versions it is tested with.
+`max_steps` must be the exact number of steps, which `DiffEqSolver` sets by
+itself for a `diffrax.StepTo` grid. The `ScanAdjoint` docstring lists what it
+supports and what raises an error.
 
 ### `VectorizedDenseInterpolation`
 

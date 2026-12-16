@@ -55,17 +55,21 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     `diffraxtra.AbstractDiffEqSolver`. It takes exactly ``max_steps`` steps
     and supports both reverse- and forward-mode autodiff, so ``jax.hessian``
     works, like `diffrax.DirectAdjoint`, but faster. The values, saved times
-    and step counts equal `diffrax.DirectAdjoint`'s.
+    and step counts equal `diffrax.DirectAdjoint`'s, up to rounding. (diffrax
+    snaps step times within about 100 ULPs of ``t1`` to ``t1``; this does not.)
 
     The step size controller must be `diffrax.StepTo`, with
     ``max_steps = len(ts) - 1``, or `diffrax.ConstantStepSize`, with
-    ``max_steps = ceil((t1 - t0) / dt0)``. `diffraxtra.fixed_steps` builds the
-    `diffrax.StepTo` grid. `diffrax.SaveAt` may ask for ``t0``, ``t1``,
-    ``steps`` and ``ts``, with at most one of ``ts`` in each step. Events,
-    dense output, progress meters and ``made_jump`` raise an error.
+    ``max_steps = ceil((t1 - t0) / dt0)``, the number of steps diffrax takes.
+    `diffraxtra.fixed_steps` builds the `diffrax.StepTo` grid.
+    `diffrax.SaveAt` may ask for ``t0``, ``t1``, ``steps`` and ``ts``, with at
+    most one of ``ts`` in each step. Events, dense output, progress meters and
+    ``made_jump`` raise an error.
 
-    This relies on diffrax's private loop state, so diffraxtra pins the diffrax
-    versions it is tested with.
+    A failed step, such as an implicit solver's root find, sets ``result`` as
+    in diffrax, so ``throw=True`` raises. Unlike diffrax, the scan keeps
+    stepping after it, so with ``throw=False`` the values and ``stats`` after
+    the failure are not diffrax's.
 
     Examples
     --------
@@ -150,7 +154,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
         """Run the solve. Called by `diffrax.diffeqsolve`."""
         del throw, passed_solver_state, passed_controller_state
         name = "ScanAdjoint"
-        if not isinstance(stepsize_controller, dfx.ConstantStepSize | dfx.StepTo):
+        if type(stepsize_controller) not in (dfx.ConstantStepSize, dfx.StepTo):
             msg = (
                 f"{name} needs fixed steps: diffrax.StepTo or "
                 "diffrax.ConstantStepSize, got "
@@ -189,9 +193,10 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             y = eqx.error_if(
                 init_state.y,
                 n != max_steps,
-                f"{name} with diffrax.ConstantStepSize needs "
-                "max_steps = ceil((t1 - t0) / dt0). diffraxtra.fixed_steps makes "
-                "a diffrax.StepTo grid for an exact number of steps.",
+                f"{name} with diffrax.ConstantStepSize needs max_steps to be the "
+                "number of steps diffrax takes, ceil((t1 - t0) / dt0) up to "
+                "rounding in dt0. diffraxtra.fixed_steps makes a diffrax.StepTo "
+                "grid for an exact number of steps.",
             )
             init_state = eqx.tree_at(lambda s: s.y, init_state, y)
 
@@ -206,7 +211,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             )
 
         n_steps = max_steps
-        block_size = self.checkpoint_every or math.isqrt(n_steps - 1) + 1
+        block_size = self.checkpoint_every or math.isqrt(max(n_steps - 1, 0)) + 1
 
         subs = jax.tree.leaves(saveat.subs, is_leaf=_is_subsaveat)
         subs_def: Any = jax.tree.structure(saveat.subs, is_leaf=_is_subsaveat)
@@ -251,6 +256,9 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             carry = (y1, tprev_new, tnext_new, solver_state, controller_state, result)
             return (*carry, ts_index, bad), rows
 
+        # ponytail: reverse mode stores the save buffers at every block start,
+        # about sqrt(max_steps) copies. Emit `SaveAt(steps=...)` rows as scan
+        # outputs instead if that memory matters.
         @ft.partial(jax.checkpoint, prevent_cse=False)
         def block(carry: Any, ks: jax.Array) -> tuple[Any, None]:
             inner, saves = carry
@@ -282,8 +290,11 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             if remainder:
                 carry, _ = block(carry, ks[split:])
             (y, *rest, ts_index, bad), saves = carry
-            y = eqx.error_if(
-                y, bad, f"{name} saves at most one of SaveAt(ts=...) in each step."
+            # On the saves too: an error check on an unused value is dropped.
+            y, saves = eqx.error_if(
+                (y, saves),
+                bad,
+                f"{name} saves at most one of SaveAt(ts=...) in each step.",
             )
             saves = [
                 eqx.tree_at(lambda s: s.saveat_ts_index, ss, i)

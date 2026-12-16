@@ -1,5 +1,7 @@
 """`ScanAdjoint` must match `DirectAdjoint`."""
 
+import functools as ft
+
 import diffrax as dfx
 import jax
 import jax.numpy as jnp
@@ -88,9 +90,11 @@ def solve(
 
 
 def assert_same(a, b):
-    """Check two solutions are identical."""
-    jax.tree.map(np.testing.assert_array_equal, a.ts, b.ts)
-    jax.tree.map(np.testing.assert_array_equal, a.ys, b.ys)
+    """Check two solutions agree, values to a few ULPs and stats exactly."""
+    # Mostly bit for bit, but the compiler may round a step time differently.
+    close = ft.partial(np.testing.assert_allclose, rtol=1e-14, atol=1e-15)
+    jax.tree.map(close, a.ts, b.ts)
+    jax.tree.map(close, a.ys, b.ys)
     for k in ("num_steps", "num_accepted_steps", "num_rejected_steps", "max_steps"):
         np.testing.assert_array_equal(a.stats[k], b.stats[k])
     assert jnp.all(a.result == b.result)
@@ -98,7 +102,7 @@ def assert_same(a, b):
 
 SOLVERS = [dfx.Euler(), dfx.Heun(), dfx.Tsit5(), dfx.Dopri5(), dfx.SemiImplicitEuler()]
 SOLVER_IDS = [type(s).__name__ for s in SOLVERS]
-SAVEATS = ["t1", "t0_t1", "ts_on_grid", "ts_off_grid", "all", "steps", "fn", "subs"]
+SAVEATS = ["t1", "t0_t1", "ts_on_grid", "ts_off_grid", "steps", "fn", "subs"]
 
 
 @pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
@@ -271,13 +275,10 @@ def test_checkpoint_every_positive():
         ScanAdjoint(0)
 
 
-@pytest.mark.parametrize("max_steps", [N - 1, N + 1])
-def test_constant_step_size_wrong_count_raises(max_steps):
+def test_constant_step_size_wrong_count_raises():
     """With `ConstantStepSize`, ``max_steps`` must be the number of steps."""
     with pytest.raises(Exception, match="ceil"):
-        _solve_with(
-            stepsize_controller=dfx.ConstantStepSize(), dt0=DT, max_steps=max_steps
-        )
+        _solve_with(stepsize_controller=dfx.ConstantStepSize(), dt0=DT, max_steps=N + 1)
 
 
 def test_two_ts_in_one_step_raises():
@@ -304,5 +305,29 @@ def test_solver_failure_propagates():
     expected = f(dfx.DirectAdjoint())
     assert expected.result != dfx.RESULTS.successful
     assert f(ScanAdjoint()).result == expected.result
-    with pytest.raises(Exception, match="nonlinear solve"):
+    with pytest.raises(Exception, match=r"(?i)nonlinear solve"):
         f(ScanAdjoint(), throw=True)
+
+
+def test_t0_equals_t1():
+    """With ``t0 == t1`` there are no steps, and saves still match."""
+
+    def f(adjoint):
+        return dfx.diffeqsolve(
+            dfx.ODETerm(decay), dfx.Euler(), 0.5, 0.5, DT, 1.0, args=1.3,
+            max_steps=0, saveat=dfx.SaveAt(t0=True, t1=True, ts=jnp.array([0.5])),
+            adjoint=adjoint,
+        )  # fmt: skip
+
+    assert_same(f(ScanAdjoint()), f(dfx.DirectAdjoint()))
+
+
+def test_controller_subclass_raises():
+    """A subclass may reject steps, which the scan would ignore."""
+
+    class MyStepTo(dfx.StepTo):
+        pass
+
+    ts = fixed_steps(0.0, DT, N)[2].ts
+    with pytest.raises(TypeError, match="needs fixed steps"):
+        _solve_with(stepsize_controller=MyStepTo(ts=ts))

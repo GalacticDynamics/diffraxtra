@@ -18,14 +18,6 @@ import jax
 import jax.numpy as jnp
 
 
-def _is_subsaveat(x: Any) -> bool:
-    return isinstance(x, dfx.SubSaveAt)
-
-
-def _is_none(x: Any) -> bool:
-    return x is None
-
-
 def _barrier_int(x: Any) -> Any:
     # Integers have no tangents, so this needs no JVP rule on old jax.
     if jnp.issubdtype(jnp.result_type(x), jnp.integer):
@@ -241,14 +233,16 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             and solver.scan_kind is None
         ):
             solver = eqx.tree_at(
-                lambda s: s.scan_kind, solver, "bounded", is_leaf=_is_none
+                lambda s: s.scan_kind, solver, "bounded", is_leaf=lambda x: x is None
             )
 
         n_steps = max_steps
         block_size = self.checkpoint_every or math.isqrt(max(n_steps - 1, 0)) + 1
 
-        subs = jax.tree.leaves(saveat.subs, is_leaf=_is_subsaveat)
-        subs_def: Any = jax.tree.structure(saveat.subs, is_leaf=_is_subsaveat)
+        subs_def: Any
+        subs, subs_def = jax.tree.flatten(
+            saveat.subs, is_leaf=lambda x: isinstance(x, dfx.SubSaveAt)
+        )
         # Saves every k steps fall on block ends when the block size divides k.
         # Then a block saves once, instead of every step offering a save.
         every = [int(sub.steps) if sub.ts is None else 0 for sub in subs]

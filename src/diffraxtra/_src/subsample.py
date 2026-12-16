@@ -189,7 +189,7 @@ def subsample(soln: dfx.Solution, /, *, max_steps: int) -> dfx.Solution:
     >>> bool(abs(compact.evaluate(0.5) - sol.evaluate(0.5)) < 1e-6)
     True
     >>> trimmed = subsample(sol, max_steps=128)
-    >>> bool(trimmed.evaluate(0.5) == sol.evaluate(0.5))
+    >>> bool((trimmed.interpolation.ts == sol.interpolation.ts[:129]).all())
     True
 
     """

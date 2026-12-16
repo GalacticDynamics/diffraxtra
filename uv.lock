@@ -20,8 +20,6 @@ constraints = [
     { name = "matplotlib", specifier = ">=3.10" },
     { name = "nest-asyncio", specifier = ">=0.1.0" },
     { name = "opt-einsum", specifier = ">=3.3.0" },
-    { name = "optimistix", specifier = ">=0.0.10" },
-    { name = "packaging", specifier = ">=24.0" },
     { name = "pickleshare", specifier = ">=0.7" },
     { name = "pillow", specifier = ">=10.3.0" },
     { name = "psutil", specifier = ">=6.1.1" },
@@ -684,6 +682,8 @@ dependencies = [
     { name = "jax", version = "0.11.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "jaxmore" },
     { name = "jaxtyping" },
+    { name = "optimistix" },
+    { name = "packaging" },
     { name = "plum-dispatch" },
     { name = "typing-extensions" },
 ]
@@ -731,6 +731,8 @@ requires-dist = [
     { name = "jax", specifier = ">=0.7.2" },
     { name = "jaxmore", specifier = ">=0.5" },
     { name = "jaxtyping", specifier = ">=0.3.7" },
+    { name = "optimistix", specifier = ">=0.0.10" },
+    { name = "packaging", specifier = ">=24.0" },
     { name = "plum-dispatch", specifier = ">=2.5.7" },
     { name = "typing-extensions", specifier = ">=4.12.2" },
 ]

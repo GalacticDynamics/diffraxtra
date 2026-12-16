@@ -38,7 +38,7 @@ else:
 
 RealSz0Like: TypeAlias = Real[int | float | Array | np.ndarray[Any, Any], ""]
 RealLike: TypeAlias = Real[int | float | Array | np.ndarray[Any, Any], "..."]
-BoolSz0Like: TypeAlias = Bool[ArrayLike, ""]
+BoolLike: TypeAlias = Bool[ArrayLike, "..."]
 
 
 # Get the signature of `dfx.diffeqsolve`, first unwrapping the
@@ -168,7 +168,7 @@ class AbstractDiffEqSolver(eqx.Module):
         progress_meter: dfx.AbstractProgressMeter[Any] = default_progress_meter,
         solver_state: PyTree[ArrayLike] | None = None,
         controller_state: PyTree[ArrayLike] | None = None,
-        made_jump: BoolSz0Like | None = None,
+        made_jump: BoolLike | None = None,
         # Extra options
         vectorize_interpolation: bool = False,
         y0_core_ndim: int | PyTree[int] | None = None,

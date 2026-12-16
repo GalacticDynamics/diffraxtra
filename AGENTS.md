@@ -169,7 +169,8 @@ example run by [sybil](https://sybil.readthedocs.io) from
 ## Dependencies
 
 `diffrax>=0.7.1`, `equinox>=0.13.1`, `jax>=0.7.2`, `jaxmore>=0.5`,
-`jaxtyping>=0.3.7`, `plum-dispatch>=2.5.7`, `typing_extensions>=4.12.2`;
+`jaxtyping>=0.3.7`, `optimistix>=0.0.10` and `packaging>=24.0` (transitive,
+floored for jax 0.7), `plum-dispatch>=2.5.7`, `typing_extensions>=4.12.2`;
 Python >=3.11. Minimum supported versions follow
 [SPEC 0](https://scientific-python.org/specs/spec-0000/).
 

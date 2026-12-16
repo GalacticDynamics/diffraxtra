@@ -31,6 +31,11 @@
     "jax>=0.7.2",
     "jaxmore>=0.5",
     "jaxtyping>=0.3.7",
+    # Not imported here, but needed under jax>=0.7: optimistix (via diffrax)
+    # uses `jax.core.Jaxpr` before 0.0.10, and jaxmore's `optional-dependencies`
+    # passes `validate=` to `packaging.utils.canonicalize_name`, new in 23.2.
+    "optimistix>=0.0.10",
+    "packaging>=24.0",
     "plum-dispatch>=2.5.7",
     "typing_extensions>=4.12.2",
 ]
@@ -226,13 +231,6 @@ constraint-dependencies = [
   "pillow>=10.3.0",
   # Jax
   "scipy>=1.14",
-  # jax 0.7 has no `jax.core.Jaxpr`, which optimistix (via diffrax) uses
-  # before 0.0.10, so `--resolution lowest` can't import diffrax without this.
-  "optimistix>=0.0.10",
-  # jaxmore needs `optional-dependencies`, which calls
-  # `packaging.utils.canonicalize_name(..., validate=...)`. packaging 23.0
-  # doesn't take `validate`; 24.0 does.
-  "packaging>=24.0",
   # Misc
   "opt-einsum>=3.3.0",
   # Transitive dependencies for --resolution lowest

@@ -75,7 +75,9 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
 
     The step size controller must be `diffrax.StepTo`, with
     ``max_steps = len(ts) - 1``, or `diffrax.ConstantStepSize`, with
-    ``max_steps = ceil((t1 - t0) / dt0)``, the number of steps diffrax takes.
+    ``max_steps`` the number of steps diffrax takes, which is
+    ``(t1 - t0) / dt0`` rounded up unless rounding in ``dt0`` changes it.
+    `diffraxtra.fixed_steps` gives a grid with an exact number of steps.
     `diffrax.SaveAt` may ask for ``t0``, ``t1``, ``steps`` and ``ts``, with at
     most two of ``ts`` in each step. ``max_steps=None``, events, dense output,
     progress meters, ``made_jump`` and a passed-in ``controller_state`` raise
@@ -85,6 +87,9 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     in diffrax, so ``throw=True`` raises. Unlike diffrax, the scan keeps
     stepping after it, so with ``throw=False`` the values and ``stats`` after
     the failure are not diffrax's.
+
+    The checks that raise these errors are `equinox.error_if` checks, so
+    ``EQX_ON_ERROR=off`` turns them off, as it does diffrax's own.
 
     Notes
     -----
@@ -366,7 +371,8 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                 )
                 for ss, e, i in zip(saves, ends, ts_index, strict=True)
             ]
-            # On every output: an error check on an unused value is dropped.
+            # The check goes on every output, because jit drops an error check on
+            # an unused value.
             errors = jnp.stack([bad_count, early, bad])
             out, one = eqx.branched_error_if(
                 (
@@ -389,8 +395,8 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                 jnp.argmax(errors),
                 [
                     "ScanAdjoint with diffrax.ConstantStepSize needs max_steps to "
-                    "be the number of steps diffrax takes, ceil((t1 - t0) / dt0), "
-                    "and a dt0 for which rounding does not change that count. "
+                    "be the number of steps diffrax takes, (t1 - t0) / dt0 rounded "
+                    "up, and a dt0 for which rounding does not change that count. "
                     "diffraxtra.fixed_steps makes a diffrax.StepTo grid for an "
                     "exact number of steps.",
                     "ScanAdjoint takes exactly max_steps steps, but a step other "
@@ -401,12 +407,12 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                 ],
             )
             # error_if passes tangents and cotangents through unchecked, so under
-            # jit a derivative alone would skip it. Multiplying by the checked 1
-            # makes them depend on it and changes no value.
+            # jit a derivative alone would skip it. Selecting on the checked 1
+            # makes them depend on it. A select does no arithmetic, so it keeps
+            # every value, including complex infinities and subnormals.
+            ok = one == 1
             return jax.tree.map(
-                lambda x: x * one.astype(x.real.dtype)
-                if eqx.is_inexact_array(x)
-                else x,
+                lambda x: jnp.where(ok, x, jnp.nan) if eqx.is_inexact_array(x) else x,
                 out,
             )
 

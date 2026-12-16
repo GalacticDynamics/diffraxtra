@@ -1,7 +1,6 @@
 """`ScanAdjoint` must match `DirectAdjoint`."""
 
 import functools as ft
-import re
 
 import diffrax as dfx
 import jax
@@ -264,12 +263,6 @@ class _StepTo(dfx.StepTo):
             TypeError,
             "needs fixed steps",
         ),
-        (
-            {"stepsize_controller": dfx.ConstantStepSize(), "dt0": DT, "max_steps": 8},
-            Exception,
-            "ceil",
-        ),
-        ({"saveat": dfx.SaveAt(ts=jnp.array([0.12, 0.15, 0.18]))}, Exception, "two"),
     ],
     ids=[
         "adaptive",
@@ -281,8 +274,6 @@ class _StepTo(dfx.StepTo):
         "jump",
         "controller_state",
         "controller_subclass",
-        "constant_count",
-        "three_ts_in_one_step",
     ],
 )
 def test_raises(kw, error, match):
@@ -397,8 +388,8 @@ def test_constant_step_count_changed_by_rounding_raises(t0, t1, dt0, max_steps):
         )  # fmt: skip
 
 
-# Solves diffrax runs differently from ScanAdjoint, as keyword arguments, with
-# the message ScanAdjoint raises.
+# Solves where diffrax and ScanAdjoint differ: the keyword arguments, and the
+# message ScanAdjoint raises.
 _NEAR_T1 = ft.reduce(lambda t, _: np.nextafter(t, 0.0), range(50), 1.0)
 RUNTIME_ERRORS = {
     # diffrax takes 4 steps here.
@@ -435,7 +426,7 @@ TRANSFORMS = {
 @pytest.mark.parametrize("loss", ["linear", "square"])
 @pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
 def test_runtime_errors_under_every_transform(case, transform, loss, jit):
-    """Each transform raises or agrees with DirectAdjoint, even without values.
+    """Each transform raises or agrees with DirectAdjoint.
 
     A transform that needs no values at all, such as the Hessian of a loss
     linear in y0, gives the same answer as DirectAdjoint without the check.
@@ -445,10 +436,9 @@ def test_runtime_errors_under_every_transform(case, transform, loss, jit):
     def run(adjoint, max_steps):
         def f(y0):
             soln = dfx.diffeqsolve(
-                dfx.ODETerm(decay), dfx.Euler(), 0.0, 1.0, kw.get("dt0"), y0,
-                args=1.3, adjoint=adjoint, throw=False,
-                **{k: v for k, v in kw.items() if k not in ("dt0", "max_steps")},
-                max_steps=max_steps,
+                dfx.ODETerm(decay), dfx.Euler(), 0.0, 1.0, y0=y0, args=1.3,
+                adjoint=adjoint, throw=False,
+                **{"dt0": None, **kw, "max_steps": max_steps},
             )  # fmt: skip
             return jnp.sum(soln.ys if loss == "linear" else soln.ys**2)
 
@@ -458,9 +448,29 @@ def test_runtime_errors_under_every_transform(case, transform, loss, jit):
     try:
         out = run(ScanAdjoint(), kw["max_steps"])
     except Exception as e:  # noqa: BLE001
-        assert re.search(match, str(e))  # noqa: PT017
+        assert match in str(e)  # noqa: PT017
         return
     np.testing.assert_allclose(out, run(dfx.DirectAdjoint(), 16), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "y0", [complex(np.inf, 0), complex(1, -0.0), 1e-310], ids=["inf", "-0", "subnormal"]
+)
+@pytest.mark.filterwarnings("ignore:Complex dtype support in Diffrax")
+def test_values_kept_bit_for_bit(y0):
+    """The error check changes no saved value, not even its bits."""
+
+    def f(adjoint):
+        return dfx.diffeqsolve(
+            dfx.ODETerm(lambda _t, y, _a: jnp.zeros_like(y)), dfx.Euler(),
+            0.0, 1.0, 0.25, jnp.asarray(y0), max_steps=4, adjoint=adjoint,
+            saveat=dfx.SaveAt(t0=True, steps=True),
+        ).ys  # fmt: skip
+
+    def bits(x):
+        return np.asarray(x).view(np.uint8)
+
+    np.testing.assert_array_equal(bits(f(ScanAdjoint())), bits(f(dfx.DirectAdjoint())))
 
 
 def test_integer_grid():

@@ -1,5 +1,7 @@
 """`ScanAdjoint` must match `DirectAdjoint`."""
 
+import functools as ft
+
 import diffrax as dfx
 import jax
 import jax.numpy as jnp
@@ -85,9 +87,11 @@ def solve(
 
 
 def assert_same(a, b):
-    """Check two solutions agree bit for bit."""
+    """Check two solutions take the same steps and agree to rounding."""
     jax.tree.map(np.testing.assert_array_equal, a.ts, b.ts)
-    jax.tree.map(np.testing.assert_array_equal, a.ys, b.ys)
+    # XLA compiles the scan and the while loop differently, so ys can differ
+    # in the last bit (seen with Heun on Linux, jax 0.4.38).
+    jax.tree.map(ft.partial(np.testing.assert_array_max_ulp, maxulp=4), a.ys, b.ys)
     for k in ("num_steps", "num_accepted_steps", "num_rejected_steps", "max_steps"):
         x, y = a.stats[k], b.stats[k]
         np.testing.assert_array_equal(x, y)

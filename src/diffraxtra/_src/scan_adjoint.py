@@ -63,8 +63,9 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     `diffraxtra.AbstractDiffEqSolver`. It takes exactly ``max_steps`` steps
     and supports both reverse- and forward-mode autodiff, so ``jax.hessian``
     works, like `diffrax.DirectAdjoint`. Under reverse mode it is usually
-    faster. The values, saved times and step counts equal
-    `diffrax.DirectAdjoint`'s. (diffrax snaps a step time within 100 ULPs of
+    faster. The saved times and step counts equal `diffrax.DirectAdjoint`'s,
+    and the values agree to within a few ULPs, since XLA compiles the two
+    loops differently. (diffrax snaps a step time within 100 ULPs of
     ``t1`` to ``t1``. This does not, so on a grid with steps that small the
     results near ``t1`` differ.)
 

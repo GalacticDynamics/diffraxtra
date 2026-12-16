@@ -145,8 +145,9 @@ example run by [sybil](https://sybil.readthedocs.io) from
   diffrax's private `State` and `SaveState`. That is why `pyproject.toml` caps
   `diffrax<0.8`. Before raising the cap, read the new `loop`, `State` and
   `SaveState`, then run `tests/test_scan_adjoint.py` against the oldest and the
-  newest diffrax. Its tests compare with `DirectAdjoint` bit for bit, so any
-  change to diffrax's step arithmetic shows up there.
+  newest diffrax. Its tests require the same saved times and step counts as
+  `DirectAdjoint`, and values within a few ULPs, so any change to diffrax's step
+  arithmetic shows up there.
 - **Commits use gitmoji** plus conventional commits (`cz_gitmoji`): `✨ feat:`,
   `🐛 fix:`, `📝 docs:`, `💥 boom:`. Match the existing log.
 - **When working from a fork, PRs land on `upstream`, not `origin`.** Check

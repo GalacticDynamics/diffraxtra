@@ -9,7 +9,8 @@ description:
   `apply_to_solution` appears, when a per-call `max_steps` or `event` override
   is needed, when `max_steps=None` conflicts with a `diffrax.SaveAt`, when a
   `DiffEqSolver` recompiles on every call, or when running a fixed number of
-  `diffrax.StepTo` steps with `fixed_steps`.
+  `diffrax.StepTo` steps with `fixed_steps`, or when a fixed-step solve needs
+  `jax.hessian` or other forward-over-reverse autodiff (`ScanAdjoint`).
 ---
 
 # Using diffraxtra Effectively
@@ -26,6 +27,8 @@ a small helper:
   **arbitrarily-shaped** array of times, without you writing the `jax.vmap`.
 - **`fixed_steps(t0, dt, n_steps)`** — the `(t0, t1, StepTo, max_steps)` for
   `n_steps` fixed steps of size `dt`, with `t0` and `dt` allowed to be traced.
+- **`ScanAdjoint()`** — a `diffrax.AbstractAdjoint` that runs a fixed-step solve
+  as a `jax.lax.scan`, so reverse and forward mode work together.
 
 Each class comes as an `Abstract*`/`@final` pair of `equinox.Module`s, and each
 has a `plum`-dispatched `from_` constructor.
@@ -254,6 +257,39 @@ assert jnp.allclose(final_y(2.0, -0.01), -0.5)  # backward: 1 + (1**2 - 2**2) / 
 assert jnp.allclose(jax.grad(final_y, argnums=1)(1.0, 0.01), 200.0)  # n_steps * t1
 ```
 
+## Hessians of fixed-step solves: `ScanAdjoint`
+
+diffrax's default `RecursiveCheckpointAdjoint` has no forward mode, so
+`jax.hessian` and `jax.jacfwd(jax.jacrev(...))` fail through it.
+`diffrax.DirectAdjoint` supports both modes but runs diffrax's whole adaptive
+loop. `ScanAdjoint` runs exactly `max_steps` steps as a block-checkpointed
+`jax.lax.scan` and gives the same values, saved times and step counts as
+`DirectAdjoint`. Use it with `fixed_steps`:
+
+```python
+from diffraxtra import ScanAdjoint
+
+t0, t1, stepto, _ = fixed_steps(0.0, 0.01, 100)
+scan_solver = DiffEqSolver(
+    dfx.Heun(), stepsize_controller=stepto, adjoint=ScanAdjoint()
+)
+decay = dfx.ODETerm(lambda t, y, a: -a * y)
+
+
+def y1(a):
+    return scan_solver(decay, t0, t1, None, 1.0, args=a).ys[-1]
+
+
+assert jnp.allclose(jax.hessian(y1)(2.0), jnp.exp(-2.0), atol=1e-3)  # y = exp(-a)
+```
+
+It raises, rather than falling back to diffrax's loop, for an adaptive
+controller, a `max_steps` that isn't the exact number of steps (`len(ts) - 1`
+for `StepTo`, `ceil((t1 - t0) / dt0)` for `ConstantStepSize`), events,
+`SaveAt(dense=True)`, progress meters, and two `SaveAt(ts=...)` times inside one
+step. `ScanAdjoint(checkpoint_every=k)` sets how many steps reverse mode
+recomputes per stored state (default `ceil(sqrt(max_steps))`).
+
 ## What is static, and what retraces
 
 `AbstractDiffEqSolver.__call__` is wrapped in `eqx.filter_jit`, so the whole
@@ -369,6 +405,7 @@ compile-time constant everywhere it is used.
 | `ValueError: max_steps=None is incompatible with saving at steps=True` | Pass a concrete `max_steps` for that call. The field is per-solver; the override is per-call.                                                          |
 | `TypeError: unsupported operand type(s) for -`                         | `evaluate(t0, t1)` on a PyTree `y0`. Evaluate twice and combine yourself.                                                                              |
 | Recompiling on every call                                              | A new `max_steps` each time (static), or a fresh solver/controller object each time. Build the `DiffEqSolver` once.                                    |
+| `ScanAdjoint takes exactly max_steps steps`                            | Pass `max_steps=len(ts) - 1` with `StepTo` (`DiffEqSolver`'s `"auto"` does), or `ceil((t1 - t0) / dt0)` with `ConstantStepSize`.                       |
 | `TypeError: Cannot convert <class ...> to <class ...>`                 | `from_` on an instance of a different (sub)class. The identity overload requires `type(obj) is cls`.                                                   |
 
 ## Version notes
@@ -376,6 +413,7 @@ compile-time constant everywhere it is used.
 diffraxtra reads `diffrax.diffeqsolve`'s defaults out of its signature at import
 time, so the 4096 that `max_steps="auto"` falls back to, the default `adjoint`,
 and the default `stepsize_controller` are diffrax's values, and change when
-diffrax changes. `diffrax>=0.7.1` is the supported floor and is tested in CI;
+diffrax changes. `diffrax>=0.6.2,<0.8` is the supported range and both ends are
+tested in CI (`ScanAdjoint` uses diffrax's private loop state, hence the cap);
 minimum supported versions follow
 [SPEC 0](https://scientific-python.org/specs/spec-0000/).

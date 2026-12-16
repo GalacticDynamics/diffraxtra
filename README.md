@@ -24,6 +24,8 @@ Extras for [diffrax][diffrax-link].
 - `VectorizedDenseInterpolation`: a vectorized form of
   `diffrax.DenseInterpolation` that works on batched results from
   `diffrax.diffeqsolve`.
+- `ScanAdjoint`: a `diffrax` adjoint that runs fixed-step solves as a
+  `jax.lax.scan`, with both reverse- and forward-mode autodiff.
 
 For example,
 
@@ -212,6 +214,33 @@ itself, so you can drop the fourth value.
 Array([0.05], dtype=float64)
 
 ```
+
+### `ScanAdjoint`
+
+`ScanAdjoint` is a `diffrax.AbstractAdjoint` for fixed-step solves. It takes
+exactly `max_steps` steps as a block-checkpointed `jax.lax.scan`. Like
+`diffrax.DirectAdjoint` it supports reverse- and forward-mode autodiff at once,
+so `jax.hessian` works, and it gives the same values, saved times and step
+counts, but runs faster. Pass it as `adjoint=` to `diffrax.diffeqsolve` or to a
+`DiffEqSolver`.
+
+```pycon
+>>> import jax
+>>> from diffraxtra import ScanAdjoint
+>>> t0, t1, stepto, _ = fixed_steps(0.0, 0.1, 30)
+>>> solver = DiffEqSolver(dfx.Tsit5(), stepsize_controller=stepto,
+...                       adjoint=ScanAdjoint())
+>>> jax.grad(lambda y0: solver(term, t0, t1, None, y0).ys[-1])(1.0).round(3)
+Array(0.05, dtype=float64...)
+
+```
+
+The controller must be a `diffrax.StepTo` with `max_steps = len(ts) - 1`, which
+`DiffEqSolver` sets by itself, or a `diffrax.ConstantStepSize` with
+`max_steps = ceil((t1 - t0) / dt0)`. `SaveAt` can ask for `t0`, `t1`, `steps`
+and `ts`, with at most one of `ts` in each step. Events, dense output and
+progress meters raise an error. `ScanAdjoint` relies on diffrax's private loop
+state, so diffraxtra pins the diffrax versions it is tested with.
 
 ### `VectorizedDenseInterpolation`
 

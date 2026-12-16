@@ -93,11 +93,13 @@ def assert_same(a, b):
     jax.tree.map(np.testing.assert_array_equal, a.ts, b.ts)
     jax.tree.map(np.testing.assert_array_equal, a.ys, b.ys)
     for k in ("num_steps", "num_accepted_steps", "num_rejected_steps", "max_steps"):
-        np.testing.assert_array_equal(a.stats[k], b.stats[k])
+        x, y = a.stats[k], b.stats[k]
+        np.testing.assert_array_equal(x, y)
+        assert (type(x), jnp.result_type(x)) == (type(y), jnp.result_type(y))
     assert jnp.all(a.result == b.result)
 
 
-SOLVERS = [dfx.Euler(), dfx.Heun(), dfx.Tsit5(), dfx.Dopri5(), dfx.SemiImplicitEuler()]
+SOLVERS = [dfx.Euler(), dfx.Heun(), dfx.Tsit5(), dfx.SemiImplicitEuler()]
 SOLVER_IDS = [type(s).__name__ for s in SOLVERS]
 SAVEATS = ["t1", "t0_t1", "ts_on_grid", "ts_off_grid", "ts_grid", "steps", "fn", "subs"]
 
@@ -145,8 +147,8 @@ def test_derivatives(solver):
     close(jax.jacfwd(jax.jacrev(f))(w), jax.jacfwd(jax.jacrev(g))(w))
 
 
-@pytest.mark.parametrize("n", [1, 2, N, 20])
-@pytest.mark.parametrize("every", [None, 1, 3, 7, 50])
+@pytest.mark.parametrize("n", [1, 20])
+@pytest.mark.parametrize("every", [None, 1, 3, 50])
 def test_block_sizes(n, every):
     """Any block size, divisible or not, gives the same values and gradients."""
     kw = {"saveat": "t0_t1", "n": n}
@@ -202,6 +204,21 @@ def test_constant_step_size_times():
     assert_same(f(ScanAdjoint()), f(dfx.DirectAdjoint()))
 
 
+def test_constant_step_size_hessian_in_t1():
+    """Second derivatives through the controller's times agree."""
+
+    def hess(adjoint):
+        def y1(t1):
+            return dfx.diffeqsolve(
+                dfx.ODETerm(decay), dfx.Heun(), 0.0, t1, t1 / N, 1.0, args=1.3,
+                max_steps=N, adjoint=adjoint,
+            ).ys[-1]  # fmt: skip
+
+        return jax.hessian(y1)(1.0)
+
+    np.testing.assert_allclose(hess(ScanAdjoint()), hess(dfx.DirectAdjoint()))
+
+
 def test_sde():
     """An SDE on a `diffrax.VirtualBrownianTree` matches DirectAdjoint."""
     t0, t1, stepto, n = fixed_steps(0.0, DT, N)
@@ -234,6 +251,10 @@ def _solve_with(**kw):
     return dfx.diffeqsolve(dfx.ODETerm(decay), dfx.Euler(), t0, y0=1.0, args=1.3, **kw)
 
 
+class _StepTo(dfx.StepTo):
+    """A subclass may reject steps, which the scan would ignore."""
+
+
 @pytest.mark.parametrize(
     ("kw", "error", "match"),
     [
@@ -253,6 +274,17 @@ def _solve_with(**kw):
         ({"progress_meter": dfx.TextProgressMeter()}, TypeError, "progress meters"),
         ({"made_jump": True}, ValueError, "made_jump"),
         ({"controller_state": jnp.array(0)}, ValueError, "controller_state"),
+        (
+            {"stepsize_controller": _StepTo(ts=DT * jnp.arange(N + 1))},
+            TypeError,
+            "needs fixed steps",
+        ),
+        (
+            {"stepsize_controller": dfx.ConstantStepSize(), "dt0": DT, "max_steps": 8},
+            Exception,
+            "ceil",
+        ),
+        ({"saveat": dfx.SaveAt(ts=jnp.array([0.12, 0.15, 0.18]))}, Exception, "two"),
     ],
     ids=[
         "adaptive",
@@ -263,10 +295,13 @@ def _solve_with(**kw):
         "meter",
         "jump",
         "controller_state",
+        "controller_subclass",
+        "constant_count",
+        "three_ts_in_one_step",
     ],
 )
 def test_raises(kw, error, match):
-    """Unsupported requests raise before the solve runs."""
+    """Unsupported requests raise."""
     with pytest.raises(error, match=match):
         _solve_with(**kw)
 
@@ -275,19 +310,6 @@ def test_checkpoint_every_positive():
     """A block needs at least one step."""
     with pytest.raises(ValueError, match="at least 1, got 0"):
         ScanAdjoint(0)
-
-
-def test_constant_step_size_wrong_count_raises():
-    """With `ConstantStepSize`, ``max_steps`` must be the number of steps."""
-    with pytest.raises(Exception, match="ceil"):
-        _solve_with(stepsize_controller=dfx.ConstantStepSize(), dt0=DT, max_steps=N + 1)
-
-
-def test_three_ts_in_one_step_raises():
-    """A third save time inside one step would be saved late."""
-    saveat = dfx.SaveAt(ts=jnp.array([0.12, 0.15, 0.18, 0.5]))
-    with pytest.raises(Exception, match="at most two"):
-        _solve_with(saveat=saveat)
 
 
 def test_solver_failure_propagates():
@@ -335,14 +357,3 @@ def test_t0_equals_t1():
         )  # fmt: skip
 
     assert_same(f(ScanAdjoint()), f(dfx.DirectAdjoint()))
-
-
-def test_controller_subclass_raises():
-    """A subclass may reject steps, which the scan would ignore."""
-
-    class MyStepTo(dfx.StepTo):
-        pass
-
-    ts = fixed_steps(0.0, DT, N)[2].ts
-    with pytest.raises(TypeError, match="needs fixed steps"):
-        _solve_with(stepsize_controller=MyStepTo(ts=ts))

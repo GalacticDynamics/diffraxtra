@@ -16,8 +16,6 @@ import equinox.internal as eqxi
 import jax
 import jax.numpy as jnp
 
-from .steps import _barrier
-
 
 def _is_subsaveat(x: Any) -> bool:
     return isinstance(x, dfx.SubSaveAt)
@@ -25,6 +23,13 @@ def _is_subsaveat(x: Any) -> bool:
 
 def _is_none(x: Any) -> bool:
     return x is None
+
+
+def _barrier_int(x: Any) -> Any:
+    # Integers have no tangents, so this needs no JVP rule on old jax.
+    if jnp.issubdtype(jnp.result_type(x), jnp.integer):
+        return jax.lax.optimization_barrier(x)  # type: ignore[no-untyped-call]
+    return x
 
 
 def _write(save_state: Any, rows: Any) -> Any:
@@ -79,7 +84,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     --------
     >>> import jax
     >>> import diffrax as dfx
-    >>> from diffraxtra import DiffEqSolver, ScanAdjoint, fixed_steps
+    >>> from diffraxtra import ScanAdjoint, fixed_steps
 
     Solve ``dy/dt = -a y`` in 100 steps of Heun's method on a
     `diffrax.StepTo` grid from `diffraxtra.fixed_steps`.
@@ -99,14 +104,6 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
 
     >>> jax.hessian(y1)(2.0).round(3)
     Array(0.135, dtype=float64...)
-
-    `diffraxtra.DiffEqSolver` takes it as ``adjoint`` and sets ``max_steps``
-    from the grid.
-
-    >>> solver = DiffEqSolver(dfx.Heun(), stepsize_controller=stepto,
-    ...                       adjoint=ScanAdjoint())
-    >>> solver(term, t0, t1, None, 1.0, args=2.0).ys.round(3)
-    Array([0.135], dtype=float64)
 
     It takes exactly ``max_steps`` steps, so a different count raises.
 
@@ -225,14 +222,14 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             y0, tprev, tnext, solver_state, controller_state, result, ts_index, bad = (
                 carry
             )
-            # End exactly at t1, whatever rounding the controller's times have.
+            # End exactly at t1. diffrax < 0.7.1 leaves the last time to its loop.
             tnext = jnp.where(k == n_steps - 1, t1, tnext)
             y1, _, dense_info, solver_state, solver_result = solver.step(
                 terms, tprev, tnext, y0, args, solver_state, made_jump=False
             )
-            # The barrier stops XLA rewriting the controller's time arithmetic
-            # differently from diffrax's while loop.
-            controller_state = jax.tree.map(_barrier, controller_state)
+            # The barrier on the step counts stops XLA rewriting the
+            # controller's time arithmetic differently from diffrax's loop.
+            controller_state = jax.tree.map(_barrier_int, controller_state)
             _, tprev_new, tnext_new, _, controller_state, _ = (
                 stepsize_controller.adapt_step_size(
                     tprev, tnext, y0, y1, args, None, None, controller_state
@@ -240,8 +237,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             )
             # diffrax's time dtype, which an integer `StepTo` grid does not have.
             tprev_new, tnext_new = (
-                tprev_new.astype(tprev.dtype),
-                tnext_new.astype(tprev.dtype),
+                t.astype(tprev.dtype) for t in (tprev_new, tnext_new)
             )
             result = dfx.RESULTS.where(dfx.is_okay(result), solver_result, result)
             interp = solver.interpolation_cls(t0=tprev, t1=tnext, **dense_info)
@@ -326,9 +322,17 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                     s.save_state,
                     s.num_steps,
                     s.num_accepted_steps,
+                    s.num_rejected_steps,
                 ),
                 state,
-                (y, *rest, subs_def.unflatten(saves), n_steps, n_steps),
+                (
+                    y,
+                    *rest,
+                    subs_def.unflatten(saves),
+                    jnp.asarray(n_steps),
+                    jnp.asarray(n_steps),
+                    jnp.asarray(0),
+                ),
                 is_leaf=_is_none,
             )
 

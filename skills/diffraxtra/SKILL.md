@@ -263,8 +263,7 @@ diffrax's default `RecursiveCheckpointAdjoint` has no forward mode, so
 `jax.hessian` and `jax.jacfwd(jax.jacrev(...))` fail through it.
 `diffrax.DirectAdjoint` supports both modes but runs diffrax's whole adaptive
 loop. `ScanAdjoint` runs exactly `max_steps` steps as a block-checkpointed
-`jax.lax.scan` and gives the same values, saved times and step counts as
-`DirectAdjoint`. Use it with `fixed_steps`:
+`jax.lax.scan`. Use it with `fixed_steps`:
 
 ```python
 from diffraxtra import ScanAdjoint
@@ -283,11 +282,9 @@ def y1(a):
 assert jnp.allclose(jax.hessian(y1)(2.0), jnp.exp(-2.0), atol=1e-3)  # y = exp(-a)
 ```
 
-It raises, rather than falling back to diffrax's loop, for an adaptive
-controller, a `max_steps` that isn't the exact number of steps, events,
-`SaveAt(dense=True)`, progress meters, and two `SaveAt(ts=...)` times inside one
-step. `ScanAdjoint(checkpoint_every=k)` sets how many steps reverse mode
-recomputes per stored state (default `ceil(sqrt(max_steps))`).
+The `ScanAdjoint` docstring lists what raises an error.
+`ScanAdjoint(checkpoint_every=k)` sets how many steps reverse mode recomputes
+per stored state (default `ceil(sqrt(max_steps))`).
 
 ## What is static, and what retraces
 
@@ -404,7 +401,6 @@ compile-time constant everywhere it is used.
 | `ValueError: max_steps=None is incompatible with saving at steps=True` | Pass a concrete `max_steps` for that call. The field is per-solver; the override is per-call.                                                          |
 | `TypeError: unsupported operand type(s) for -`                         | `evaluate(t0, t1)` on a PyTree `y0`. Evaluate twice and combine yourself.                                                                              |
 | Recompiling on every call                                              | A new `max_steps` each time (static), or a fresh solver/controller object each time. Build the `DiffEqSolver` once.                                    |
-| `ScanAdjoint takes exactly max_steps steps`                            | Pass `max_steps=len(ts) - 1` with `StepTo` (`DiffEqSolver`'s `"auto"` does), or `ceil((t1 - t0) / dt0)` with `ConstantStepSize`.                       |
 | `TypeError: Cannot convert <class ...> to <class ...>`                 | `from_` on an instance of a different (sub)class. The identity overload requires `type(obj) is cls`.                                                   |
 
 ## Version notes

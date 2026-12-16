@@ -217,12 +217,9 @@ Array([0.05], dtype=float64)
 
 ### `ScanAdjoint`
 
-`ScanAdjoint` is a `diffrax.AbstractAdjoint` for fixed-step solves. It takes
-exactly `max_steps` steps as a block-checkpointed `jax.lax.scan`. Like
-`diffrax.DirectAdjoint` it supports reverse- and forward-mode autodiff at once,
-so `jax.hessian` works, and it gives the same values, saved times and step
-counts, but runs faster. Pass it as `adjoint=` to `diffrax.diffeqsolve` or to a
-`DiffEqSolver`.
+`ScanAdjoint` runs a fixed-step solve as a block-checkpointed `jax.lax.scan`. It
+gives the same results as `diffrax.DirectAdjoint`, supports both autodiff modes,
+and runs faster.
 
 ```pycon
 >>> import jax

@@ -38,6 +38,10 @@ class AbstractVectorizedDenseInterpolation(dfx.AbstractPath[Any]):
     #: solver that produced this interpolation. E.g.
     batch_shape: eqx.AbstractVar[Shape]
 
+    #: The number of leading dims of each interpolated ``y`` that are a batch
+    #: solved as one system. `evaluate` puts them in front of the time dims.
+    y_batch_ndim: int = eqx.field(default=0, static=True, kw_only=True)
+
     @property
     def batch_ndim(self) -> int:
         """The number of batch dimensions."""
@@ -102,7 +106,12 @@ class AbstractVectorizedDenseInterpolation(dfx.AbstractPath[Any]):
         # Reshape the 0th dimension back to the original batch shape.
         ys = jax.tree.map(lambda x: x.reshape(*self.batch_shape, *x.shape[1:]), ys)
 
-        return ys  # noqa: RET504
+        # Put the batch dims of y in front of the time dims.
+        nb, nt, k = self.batch_ndim, len(t0shape), self.y_batch_ndim
+        return jax.tree.map(
+            lambda x: jnp.moveaxis(x, range(nb + nt, nb + nt + k), range(nb, nb + k)),
+            ys,
+        )
 
     @override
     @property
@@ -318,7 +327,10 @@ class VectorizedDenseInterpolation(AbstractVectorizedDenseInterpolation):
         self,
         scalar_interpolation: dfx.DenseInterpolation,
         batch_shape: Shape | None = None,
+        *,
+        y_batch_ndim: int = 0,
     ) -> None:
+        self.y_batch_ndim = y_batch_ndim
         # Store the batch shape
         self.batch_shape = (
             jnp.shape(scalar_interpolation.t0_if_trivial)
@@ -398,18 +410,22 @@ class VectorizedDenseInterpolation(AbstractVectorizedDenseInterpolation):
     # Convenience methods
 
     @classmethod
-    def apply_to_solution(cls, soln: dfx.Solution, /) -> dfx.Solution:
+    def apply_to_solution(
+        cls, soln: dfx.Solution, /, *, y_batch_ndim: int = 0
+    ) -> dfx.Solution:
         """Make a `diffrax.Solution` interpolation vectorized.
 
         This does an out-of-place transformation, wrapping the interpolation
-        in a `VectorizedDenseInterpolation`.
+        in a `VectorizedDenseInterpolation` with the given ``y_batch_ndim``.
 
         """
         if soln.interpolation is None or isinstance(soln.interpolation, cls):  # type: ignore[unreachable]
             return soln
 
         vec_soln: dfx.Solution = eqx.tree_at(
-            lambda tree: tree.interpolation, soln, cls(soln.interpolation)
+            lambda tree: tree.interpolation,
+            soln,
+            cls(soln.interpolation, y_batch_ndim=y_batch_ndim),
         )
         return vec_soln
 

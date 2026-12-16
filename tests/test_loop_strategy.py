@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import jaxmore.loop_strategies as lstrat
 import pytest
 
-from diffraxtra import AbstractDiffEqSolver, DiffEqSolver
+from diffraxtra import AbstractDiffEqSolver, DiffEqSolver, VectorizedDenseInterpolation
 from diffraxtra._src import batching
 
 
@@ -124,3 +124,231 @@ def test_noloop_unbatched_leaf_broadcasts():
     y0 = (jnp.ones((4, 3)), jnp.ones(3))
     soln = solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=1)
     assert soln.ys[0].shape == soln.ys[1].shape == (4, 5, 3)
+
+
+# ==========================================================
+# Per-element strategies
+
+per_element = pytest.mark.parametrize(
+    "strategy", [lstrat.VMap, lstrat.Vectorize, lstrat.Scan]
+)
+pid = dfx.PIDController(rtol=1e-8, atol=1e-8)
+
+
+def loop_of_single_solves(y0, t0=0.0, t1=1.0, dt0=0.1, save=saveat):
+    """Solve with one `diffrax.diffeqsolve` per element, for reference."""
+    t0s, t1s = jnp.broadcast_to(t0, y0.shape[:-1]), jnp.broadcast_to(t1, y0.shape[:-1])
+    return jnp.stack(
+        [
+            dfx.diffeqsolve(
+                term,
+                dfx.Dopri5(),
+                t0s[i],
+                t1s[i],
+                dt0,
+                y0[i],
+                saveat=save,
+                stepsize_controller=pid,
+            ).ys
+            for i in range(y0.shape[0])
+        ]
+    )
+
+
+@per_element
+def test_per_element_layout_and_values(strategy):
+    """Each element is its own solve, laid out like `NoLoop`."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
+    soln = solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=1)
+    assert soln.ys.shape == (4, 5, 3)
+    assert soln.ts.shape == (5,)
+    assert soln.t0.shape == soln.t1.shape == ()
+    for leaf in jax.tree.leaves(soln.stats):
+        assert leaf.shape == (4,)
+    assert jnp.allclose(soln.ys, loop_of_single_solves(y0), rtol=1e-12, atol=0)
+
+
+# Stiff for an element whose first component starts above 100.
+stiff = dfx.ODETerm(lambda _t, y, _a: -jnp.where(y[..., :1] > 100, 1e3, 1.0) * y)
+calm_and_stiff = jnp.array([[1.0, 2.0, 3.0], [1e3, 2e3, 3e3]])
+
+
+def first_element(strategy, y0):
+    """Element 0's saved states, solved with ``strategy``."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    return solver(
+        stiff, t0=0.0, t1=1.0, dt0=0.01, y0=y0, saveat=saveat, y0_core_ndim=1
+    ).ys[0]
+
+
+@per_element
+def test_per_element_independent_of_batch_mates(strategy):
+    """A stiff batch-mate changes element 0 under NoLoop, not per element."""
+    alone = first_element(strategy, calm_and_stiff[:1])
+    together = first_element(strategy, calm_and_stiff)
+    assert jnp.allclose(alone, together, rtol=1e-14, atol=0)
+
+    alone = first_element(lstrat.NoLoop, calm_and_stiff[:1])
+    together = first_element(lstrat.NoLoop, calm_and_stiff)
+    assert not jnp.allclose(alone, together, rtol=1e-12, atol=0)
+
+
+def test_determine_batched_times_per_element():
+    """`Determine` solves per element with batched times, keeping their grids."""
+    solver = DiffEqSolver(
+        dfx.Dopri5(), stepsize_controller=pid, loop_strategy=lstrat.Determine
+    )
+    y0 = jnp.ones((4, 3))
+    t0 = jnp.array([0.0, 0.1, 0.2, 0.3])
+    soln = solver(
+        term,
+        t0=t0,
+        t1=1.0,
+        dt0=0.1,
+        y0=y0,
+        saveat=dfx.SaveAt(t0=True, t1=True),
+        y0_core_ndim=1,
+    )
+    assert soln.ts.shape == (4, 2)
+    assert soln.t0.shape == (4,)
+    assert jnp.array_equal(soln.ts[:, 0], t0)
+    want = loop_of_single_solves(y0, t0=t0, save=dfx.SaveAt(t0=True, t1=True))
+    assert jnp.allclose(soln.ys, want, rtol=1e-12, atol=0)
+
+
+def test_determine_scalar_times_is_noloop():
+    """With scalar times `Determine` is one solve."""
+    y0 = calm_and_stiff
+    assert jnp.array_equal(
+        first_element(lstrat.Determine, y0), first_element(lstrat.NoLoop, y0)
+    )
+
+
+@per_element
+def test_per_element_save_steps(strategy):
+    """Saving every step keeps a step grid per element."""
+    solver = DiffEqSolver(
+        dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy, max_steps=64
+    )
+    soln = solver(
+        term,
+        t0=0.0,
+        t1=1.0,
+        dt0=0.1,
+        y0=jnp.ones((4, 3)),
+        saveat=dfx.SaveAt(steps=True),
+        y0_core_ndim=1,
+    )
+    assert soln.ts.shape == (4, 64)
+    assert soln.ys.shape == (4, 64, 3)
+
+
+@per_element
+def test_per_element_whole_batch_solver_state(strategy):
+    """A state made for the whole batch is split between the elements."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
+    state = solver.solver.init(term, 0.0, 0.1, y0, None)
+    with_state = solver(
+        term,
+        t0=0.0,
+        t1=1.0,
+        dt0=0.1,
+        y0=y0,
+        saveat=saveat,
+        solver_state=state,
+        y0_core_ndim=1,
+    )
+    without = solver(
+        term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=1
+    )
+    assert jnp.allclose(with_state.ys, without.ys, rtol=1e-12, atol=0)
+
+
+def test_half_batched_state_raises():
+    """A state leaf that matches only part of the batch is an error."""
+    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=lstrat.VMap)
+    y0 = jnp.ones((4, 5, 3))
+    state = solver.solver.init(term, 0.0, 0.1, jnp.ones((4, 3)), None)
+    with pytest.raises(ValueError, match="batch"):
+        solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, solver_state=state, y0_core_ndim=1)
+
+
+@per_element
+def test_per_element_grad(strategy):
+    """Gradients through a per-element solve match a loop of single solves."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
+
+    def loss(y0):
+        return (
+            solver(
+                term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=1
+            ).ys
+            ** 2
+        ).sum()
+
+    def want(y0):
+        return (loop_of_single_solves(y0) ** 2).sum()
+
+    assert jnp.allclose(jax.grad(loss)(y0), jax.grad(want)(y0), rtol=1e-10, atol=0)
+
+
+@per_element
+def test_per_element_backward(strategy):
+    """Backward integration matches a loop of single solves."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
+    back = dfx.SaveAt(ts=ts[::-1])
+    soln = solver(term, t0=1.0, t1=0.0, dt0=-0.1, y0=y0, saveat=back, y0_core_ndim=1)
+    want = loop_of_single_solves(y0, t0=1.0, t1=0.0, dt0=-0.1, save=back)
+    assert soln.ys.shape == (4, 5, 3)
+    assert jnp.allclose(soln.ys, want, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize(
+    "strategy", [lstrat.NoLoop, lstrat.VMap, lstrat.Vectorize, lstrat.Scan]
+)
+def test_size_one_batch_dims_kept(strategy):
+    """Batch dims of size 1 stay in the output."""
+    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=strategy)
+    soln = solver(
+        term,
+        t0=0.0,
+        t1=1.0,
+        dt0=0.1,
+        y0=jnp.ones((1, 4, 3)),
+        saveat=saveat,
+        y0_core_ndim=1,
+    )
+    assert soln.ys.shape == (1, 4, 5, 3)
+    assert jax.tree.leaves(soln.stats)[0].shape == (1, 4)
+
+
+# ==========================================================
+# Dense output
+
+
+@pytest.mark.parametrize("strategy", [lstrat.NoLoop, lstrat.VMap, lstrat.Scan])
+def test_dense_batch_first(strategy):
+    """Dense output evaluates batch-first under every strategy."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
+    soln = solver(
+        term,
+        t0=0.0,
+        t1=1.0,
+        dt0=0.1,
+        y0=y0,
+        saveat=dfx.SaveAt(ts=ts, dense=True),
+        y0_core_ndim=1,
+    )
+    assert isinstance(soln.interpolation, VectorizedDenseInterpolation)
+    t = jnp.array([0.2, 0.7])
+    got = soln.evaluate(t)
+    assert got.shape == (4, 2, 3)
+    assert soln.evaluate(0.2).shape == (4, 3)
+    assert soln.evaluate(t[:, None]).shape == (4, 2, 1, 3)
+    want = y0[:, None, :] * jnp.exp(-t)[None, :, None]
+    assert jnp.allclose(got, want, rtol=1e-6, atol=0)

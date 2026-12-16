@@ -13,8 +13,11 @@ from typing import Any
 import diffrax as dfx
 import jax
 import jax.numpy as jnp
+import jaxmore
 import jaxmore.loop_strategies as lstrat
 from jaxtyping import PyTree
+
+from .interp import VectorizedDenseInterpolation
 
 
 def core_ndims(y0: PyTree[Any], y0_core_ndim: int | PyTree[int], /) -> PyTree[int]:
@@ -62,9 +65,9 @@ def solve_batched(  # pylint: disable=too-many-arguments
     strategy = resolve(solver.loop_strategy, times_batched=times_batched)
     if y0_core_ndim is None:
         msg = (
-            f"loop_strategy={strategy.__name__} and batched t0/t1 need the batch "
-            "declared: pass y0_core_ndim, the number of trailing dims of each "
-            "y0 leaf that belong to one element."
+            f"loop_strategy={strategy.__name__} needs the batch declared: pass "
+            "y0_core_ndim, the number of trailing dims of each y0 leaf that "
+            "belong to one element. Batched t0 or t1 need it too."
         )
         raise ValueError(msg)
     if strategy is lstrat.NoLoop and times_batched:
@@ -77,6 +80,9 @@ def solve_batched(  # pylint: disable=too-many-arguments
 
     core = core_ndims(y0, y0_core_ndim)
     batch = batch_shape(t0, t1, y0, core)
+    state = {
+        k: kwargs.pop(k) for k in ("solver_state", "controller_state", "made_jump")
+    }
     solve = ft.partial(
         dfx.diffeqsolve,
         terms,
@@ -95,14 +101,72 @@ def solve_batched(  # pylint: disable=too-many-arguments
             y0,
             core,
         )
-        soln = solve(t0=t0, t1=t1, y0=y0)
+        soln = solve(t0=t0, t1=t1, y0=y0, **state)
         # Move the batch in front of the save times, and give each element the
         # (shared) result and stats.
-        return dataclasses.replace(
+        soln = dataclasses.replace(
             soln,
             ys=jax.tree.map(lambda y: jnp.moveaxis(y, 0, len(batch)), soln.ys),
             result=jax.tree.map(lambda x: jnp.broadcast_to(x, batch), soln.result),
             stats=jax.tree.map(lambda x: jnp.broadcast_to(x, batch), soln.stats),
         )
+        return VectorizedDenseInterpolation.apply_to_solution(
+            soln, y_batch_ndim=len(batch)
+        )
 
-    raise NotImplementedError(strategy)
+    # One solve per element. Each leaf of y0, and each state leaf that has the
+    # batch in front, is its own mapped argument with its own core dims; the
+    # rest of the state is shared.
+    y_leaves, y_def = jax.tree.flatten(y0)
+    s_leaves, s_def = jax.tree.flatten(state)
+    s_mapped = [_has_batch(x, batch) for x in s_leaves]
+    mapped = y_leaves + [x for x, m in zip(s_leaves, s_mapped, strict=True) if m]
+    ncore = jax.tree.leaves(core) + [
+        jnp.ndim(x) - len(batch) for x in mapped[len(y_leaves) :]
+    ]
+
+    def solve_one(t0: Any, t1: Any, *leaves: Any) -> dfx.Solution:
+        it = iter(leaves[len(y_leaves) :])
+        one_state = s_def.unflatten(
+            [next(it) if m else x for x, m in zip(s_leaves, s_mapped, strict=True)]
+        )
+        y0 = y_def.unflatten(leaves[: len(y_leaves)])
+        return solve(t0=t0, t1=t1, y0=y0, **one_state)
+
+    signature = ",".join(
+        ["()", "()"]
+        + [f"({','.join(f'c{i}_{j}' for j in range(n))})" for i, n in enumerate(ncore)]
+    )
+    soln = jaxmore.loop(strategy, solve_one, signature=signature)(t0, t1, *mapped)
+
+    # Every element saved at the same times: keep one copy of them.
+    saveat = kwargs["saveat"]
+    saves_steps = any(
+        sub.steps
+        for sub in jax.tree.leaves(
+            saveat.subs, is_leaf=lambda x: isinstance(x, dfx.SubSaveAt)
+        )
+    )
+    if not times_batched and kwargs["event"] is None and not saves_steps:
+        first = (0,) * len(batch)
+        soln = dataclasses.replace(
+            soln,
+            t0=soln.t0[first],
+            t1=soln.t1[first],
+            ts=jax.tree.map(lambda t: t[first], soln.ts),
+        )
+    return VectorizedDenseInterpolation.apply_to_solution(soln)
+
+
+def _has_batch(x: Any, batch: tuple[int, ...], /) -> bool:
+    """Whether a state leaf has the batch in front; a partial match raises."""
+    shape = jnp.shape(x)
+    if shape[: len(batch)] == batch:
+        return True
+    if shape and batch and shape[0] == batch[0]:
+        msg = (
+            f"a state leaf of shape {shape} matches only part of the batch "
+            f"{batch}: give it the whole batch in front, or none of it."
+        )
+        raise ValueError(msg)
+    return False

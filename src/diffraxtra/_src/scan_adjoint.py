@@ -69,8 +69,8 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     works, like `diffrax.DirectAdjoint`. The saved times and step counts
     equal `diffrax.DirectAdjoint`'s, and the values agree to within a few
     ULPs, since XLA compiles the two loops differently. (diffrax snaps a step
-    time within 100 ULPs of ``t1`` to ``t1``. This does not, so on a grid with
-    steps that small the results near ``t1`` differ.)
+    end within 100 ULPs of ``t1`` to ``t1`` and stops there, so a grid with a
+    step end that close before the last step raises an error here.)
 
     The step size controller must be `diffrax.StepTo`, with
     ``max_steps = len(ts) - 1``, or `diffrax.ConstantStepSize`, with
@@ -220,16 +220,11 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             # it to t1, so rounding in t0 + dt0 can change the count by one.
             # (Here the times and dt0 already point forward.)
             off = (n > 0) & ((n == 1) != (t0 + dt0 >= t1))
-            y = eqx.error_if(
-                init_state.y,
-                (n != max_steps) | off,
-                "ScanAdjoint with diffrax.ConstantStepSize needs max_steps to be the "
-                "number of steps diffrax takes, ceil((t1 - t0) / dt0), and a dt0 "
-                "for which rounding does not change that count. "
-                "diffraxtra.fixed_steps makes a diffrax.StepTo grid for an exact "
-                "number of steps.",
-            )
-            init_state = eqx.tree_at(lambda s: s.y, init_state, y)
+            bad_count = (n != max_steps) | off
+        else:
+            bad_count = jnp.asarray(False)  # noqa: FBT003
+        # diffrax snaps a step end above this to t1 and stops there.
+        t1_clip_floor = ft.reduce(lambda t, _: eqxi.prevbefore(t), range(100), t1)
 
         # Runge-Kutta stages run in a loop of their own. Make it differentiable
         # in both modes, as `diffrax.DirectAdjoint` does.
@@ -260,9 +255,10 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
         def step(  # pylint: disable=too-many-locals
             carry: tuple[Any, ...], k: jax.Array
         ) -> tuple[tuple[Any, ...], list[Any]]:
-            y0, tprev, tnext, solver_state, controller_state, result, ts_index, bad = (
+            y0, tprev, tnext, solver_state, controller_state, result, ts_index, errs = (
                 carry
             )
+            bad, early = errs
             # diffrax clips the last step's end to the t1 argument, so its
             # derivative in t1 comes from t1 even when StepTo.ts[-1] is a
             # separate input. A single step is not clipped: diffrax starts it
@@ -287,6 +283,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             # As in diffrax's loop. It changes no value, only how the tangent
             # splits between the grid and t1 where a step ends at t1.
             tprev_new = jnp.minimum(tprev_new, t1)
+            early = early | ((k + 2 < n_steps) & (tnext_new > t1_clip_floor))
             result = dfx.RESULTS.where(dfx.is_okay(result), solver_result, result)
             interp = solver.interpolation_cls(t0=tprev, t1=tnext, **dense_info)
             # This step's candidate saves, as (pred, t, y), for `_write`.
@@ -314,7 +311,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                     jax.tree.map(lambda *x: jnp.stack(x), *cands) if cands else None
                 )
             carry = (y1, tprev_new, tnext_new, solver_state, controller_state, result)
-            return (*carry, ts_index, bad), rows
+            return (*carry, ts_index, (bad, early)), rows
 
         @ft.partial(jax.checkpoint, prevent_cse=False)
         def block(carry: Any, ks: jax.Array) -> tuple[Any, list[Any]]:
@@ -344,7 +341,7 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                 state.controller_state,
                 state.result,
                 [ss.saveat_ts_index for ss in saves],
-                jnp.asarray(False),  # noqa: FBT003
+                (jnp.asarray(False), jnp.asarray(False)),  # noqa: FBT003
             )
             carry = (inner, saves)
             ks = jnp.arange(n_steps)
@@ -357,9 +354,10 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                 carry, last = block(carry, ks[split:])
                 ends = jax.tree.map(lambda a, b: jnp.concat([a, b[None]]), ends, last)
             inner, saves = carry
-            y, tprev, tnext, solver_state, controller_state, result, ts_index, bad = (
+            y, tprev, tnext, solver_state, controller_state, result, ts_index, errs = (
                 inner
             )
+            bad, early = errs
             saves = [
                 dataclasses.replace(
                     _write(ss, jax.tree.map(lambda x: x[:, None], e)),
@@ -367,13 +365,38 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                 )
                 for ss, e, i in zip(saves, ends, ts_index, strict=True)
             ]
-            # On the saves too: an error check on an unused value is dropped.
-            y, saves = eqx.error_if(
-                (y, saves),
-                bad,
-                "ScanAdjoint saves at most two of SaveAt(ts=...) in each step. "
-                "Take more steps or save at fewer times.",
+            steps = jnp.asarray(n_steps)
+            stats = [steps, steps, jnp.asarray(0)]
+            out = (
+                y,
+                tprev,
+                tnext,
+                solver_state,
+                controller_state,
+                result,
+                saves,
+                stats,
             )
+            # On every output: an error check on an unused value is dropped.
+            errors = jnp.stack([bad_count, early, bad])
+            out = eqx.branched_error_if(
+                out,
+                errors.any(),
+                jnp.argmax(errors),
+                [
+                    "ScanAdjoint with diffrax.ConstantStepSize needs max_steps to "
+                    "be the number of steps diffrax takes, ceil((t1 - t0) / dt0), "
+                    "and a dt0 for which rounding does not change that count. "
+                    "diffraxtra.fixed_steps makes a diffrax.StepTo grid for an "
+                    "exact number of steps.",
+                    "ScanAdjoint takes exactly max_steps steps, but a step before "
+                    "the last ends within 100 ULPs of t1, where diffrax would snap "
+                    "to t1 and stop. Take fewer, larger steps near t1.",
+                    "ScanAdjoint saves at most two of SaveAt(ts=...) in each step. "
+                    "Take more steps or save at fewer times.",
+                ],
+            )
+            y, tprev, tnext, solver_state, controller_state, result, saves, stats = out
             return dataclasses.replace(
                 state,
                 y=y,
@@ -383,9 +406,9 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
                 controller_state=controller_state,
                 result=result,
                 save_state=subs_def.unflatten(saves),
-                num_steps=jnp.asarray(n_steps),
-                num_accepted_steps=jnp.asarray(n_steps),
-                num_rejected_steps=jnp.asarray(0),
+                num_steps=stats[0],
+                num_accepted_steps=stats[1],
+                num_rejected_steps=stats[2],
             )
 
         return self._loop(

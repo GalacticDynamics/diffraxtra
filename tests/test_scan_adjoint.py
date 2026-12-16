@@ -396,6 +396,36 @@ def test_constant_step_count_changed_by_rounding_raises(t0, t1, dt0, max_steps):
         )  # fmt: skip
 
 
+def test_step_end_near_t1_raises():
+    """Diffrax snaps a step end within 100 ULPs of t1 to t1 and stops early."""
+    near = ft.reduce(lambda t, _: np.nextafter(t, 0.0), range(50), 1.0)
+    with pytest.raises(Exception, match="100 ULPs"):
+        dfx.diffeqsolve(
+            dfx.ODETerm(decay), dfx.Euler(), 0.0, 1.0, None, 1.0, args=1.0,
+            stepsize_controller=dfx.StepTo(jnp.array([0.0, 0.5, near, 1.0])),
+            max_steps=3, adjoint=ScanAdjoint(), throw=False,
+        )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "output", [lambda s: s.ts, lambda s: s.stats["num_steps"]], ids=["ts", "stats"]
+)
+def test_error_reaches_every_output(output):
+    """Under jit, an error raises even when y is not used."""
+
+    @jax.jit
+    def f():
+        # diffrax takes 4 steps here.
+        soln = dfx.diffeqsolve(
+            dfx.ODETerm(decay), dfx.Euler(), 0.0, 1.0, 1 / 3 - 1e-9, 1.0,
+            args=1.0, max_steps=3, adjoint=ScanAdjoint(), throw=False,
+        )  # fmt: skip
+        return output(soln)
+
+    with pytest.raises(Exception, match="ConstantStepSize"):
+        f()
+
+
 def test_integer_grid():
     """An integer `diffrax.StepTo` grid steps in diffrax's float time."""
 

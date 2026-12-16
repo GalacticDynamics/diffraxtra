@@ -198,7 +198,8 @@ class AbstractDiffEqSolver(eqx.Module):
             made_jump: whether a jump has just been made at t0.
 
             vectorize_interpolation: whether to vectorize the interpolation
-                using `VectorizedDenseInterpolation`.
+                using `VectorizedDenseInterpolation`. A solve with
+                ``y0_core_ndim`` always does.
             y0_core_ndim: the number of trailing dims of each ``y0`` leaf that
                 belong to one element (an int for every leaf, or a pytree of
                 ints like ``y0``). The leading dims, broadcast with the shapes

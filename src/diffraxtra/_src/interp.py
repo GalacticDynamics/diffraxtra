@@ -79,8 +79,9 @@ class AbstractVectorizedDenseInterpolation(dfx.AbstractPath[Any]):
                 the left-limit or the right-limit at that point.
 
         Return:
-            The solution at the given time.
-            Shape (*batch, *time, *y0.shape)
+            The solution at the given time, of shape
+            ``(*batch, *y0.shape[:k], *time, *y0.shape[k:])`` with
+            ``k = y_batch_ndim``.
 
         """
         # If t1, then return the difference

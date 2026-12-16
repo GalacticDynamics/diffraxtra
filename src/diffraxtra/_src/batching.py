@@ -22,18 +22,15 @@ from .interp import VectorizedDenseInterpolation
 
 def core_ndims(y0: PyTree[Any], y0_core_ndim: int | PyTree[int], /) -> PyTree[int]:
     """Give the core ndim of each leaf of ``y0``; one int applies to every leaf."""
-    core = (
-        jax.tree.map(lambda _: y0_core_ndim, y0)
-        if isinstance(y0_core_ndim, int)
-        else y0_core_ndim
+    msg = (
+        "y0_core_ndim must be a Python int, or a pytree of Python ints with "
+        f"the structure of y0; got {y0_core_ndim!r}"
     )
-    if jax.tree.structure(core) != jax.tree.structure(y0) or not all(  # type: ignore[operator]
-        isinstance(n, int) for n in jax.tree.leaves(core)
-    ):
-        msg = (
-            "y0_core_ndim must be a Python int, or a pytree of Python ints with "
-            f"the structure of y0; got {y0_core_ndim!r}"
-        )
+    try:
+        core = jax.tree.broadcast(y0_core_ndim, y0)
+    except ValueError as e:
+        raise TypeError(msg) from e
+    if not all(isinstance(n, int) for n in jax.tree.leaves(core)):
         raise TypeError(msg)
     return core
 
@@ -129,14 +126,20 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
 
     # Keep one copy of the save times when every element saves at the same
     # times. They differ with batched times, an event, the adaptive steps, or a
-    # failed solve that `throw=False` lets through.
+    # failed solve that `throw=False` lets through. An empty batch has no copy.
     saves_steps = any(
         sub.steps
         for sub in jax.tree.leaves(
             saveat.subs, is_leaf=lambda x: isinstance(x, dfx.SubSaveAt)
         )
     )
-    if not times_batched and event is None and not saves_steps and throw:
+    if (
+        not times_batched
+        and event is None
+        and not saves_steps
+        and throw
+        and 0 not in batch
+    ):
         first = (0,) * len(batch)
         soln = dataclasses.replace(
             soln,

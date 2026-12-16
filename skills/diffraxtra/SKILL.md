@@ -186,8 +186,10 @@ Things to know:
 - **The field is the only way to choose.** For one call, use
   `dataclasses.replace(solver, loop_strategy=lstrat.Scan)`. It is static, so
   each strategy is its own compilation.
-- **Without `y0_core_ndim` nothing changes**: the call is `diffrax.diffeqsolve`,
-  time-first.
+- **Without `y0_core_ndim`, under `NoLoop` (or `Determine` with scalar times),
+  nothing changes**: the call is `diffrax.diffeqsolve`, time-first, and
+  `vectorize_interpolation` works as before. A declared batch always gets a
+  `VectorizedDenseInterpolation`.
 - **Only `t0`, `t1`, `y0` and the state are mapped.** `args`, `dt0`, `saveat`,
   `event` and `max_steps` are shared by every element. A `solver_state`,
   `controller_state` or `made_jump` leaf is split between the elements when its

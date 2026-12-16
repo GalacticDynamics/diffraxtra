@@ -190,14 +190,10 @@ def first_element(strategy, y0):
 
 @per_element
 def test_per_element_independent_of_batch_mates(strategy):
-    """A stiff batch-mate changes element 0 under NoLoop, not per element."""
+    """A stiff batch-mate leaves element 0 alone under a per-element strategy."""
     alone = first_element(strategy, calm_and_stiff[:1])
     together = first_element(strategy, calm_and_stiff)
     assert jnp.allclose(alone, together, rtol=1e-14, atol=0)
-
-    alone = first_element(lstrat.NoLoop, calm_and_stiff[:1])
-    together = first_element(lstrat.NoLoop, calm_and_stiff)
-    assert not jnp.allclose(alone, together, rtol=1e-12, atol=0)
 
 
 def test_determine_batched_times_per_element():
@@ -224,11 +220,27 @@ def test_determine_batched_times_per_element():
 
 
 def test_determine_scalar_times_is_noloop():
-    """With scalar times `Determine` is one solve."""
-    y0 = calm_and_stiff
-    assert jnp.array_equal(
-        first_element(lstrat.Determine, y0), first_element(lstrat.NoLoop, y0)
+    """With scalar times `Determine` is one solve, which couples the elements."""
+    together = first_element(lstrat.NoLoop, calm_and_stiff)
+    assert jnp.array_equal(first_element(lstrat.Determine, calm_and_stiff), together)
+    alone = first_element(lstrat.NoLoop, calm_and_stiff[:1])
+    assert not jnp.allclose(alone, together, rtol=1e-12, atol=0)
+
+
+@all_strategies
+def test_empty_batch(strategy):
+    """A batch with no elements solves to empty output."""
+    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=strategy)
+    soln = solver(
+        term,
+        t0=0.0,
+        t1=1.0,
+        dt0=0.1,
+        y0=jnp.ones((0, 3)),
+        saveat=saveat,
+        y0_core_ndim=1,
     )
+    assert soln.ys.shape == (0, 5, 3)
 
 
 @per_element

@@ -218,8 +218,8 @@ Array([0.05], dtype=float64)
 ### `ScanAdjoint`
 
 `ScanAdjoint` runs a fixed-step solve as a block-checkpointed `jax.lax.scan`. It
-gives the same results as `diffrax.DirectAdjoint`, supports both autodiff modes,
-and is usually faster under reverse mode.
+takes the same steps as `diffrax.DirectAdjoint`, gives the same values to within
+a few ULPs, and supports both autodiff modes.
 
 ```pycon
 >>> import jax
@@ -235,6 +235,26 @@ Array(0.05, dtype=float64...)
 `max_steps` must be the exact number of steps, which `DiffEqSolver` sets by
 itself for a `diffrax.StepTo` grid. The `ScanAdjoint` docstring lists what it
 supports and what raises an error.
+
+What you save sets much of the speed. Saving only `t0` and `t1` adds no work to
+the steps. To save at grid points, use `SaveAt(steps=k)`: each checkpointed
+block then saves once, at its end, and by default `ScanAdjoint` picks a block
+size that divides `k`. `SaveAt(ts=...)` is the slowest, because every step
+evaluates its interpolant at the next two save times. Keep it for times off the
+grid.
+
+```pycon
+>>> soln = solver(term, t0, t1, None, 1.0, saveat=dfx.SaveAt(t0=True, steps=10))
+>>> soln.ts
+Array([0., 1., 2., 3.], dtype=float64)
+
+```
+
+`ScanAdjoint` is faster than `diffrax.DirectAdjoint` under reverse mode and
+`jax.hessian`. A solve that only runs forward can be slower. Next to a
+hand-written `jax.lax.scan` over the solver's `step`, it also runs diffrax's
+step size controller and state bookkeeping each step, which shows most when the
+vector field is cheap.
 
 ### `VectorizedDenseInterpolation`
 

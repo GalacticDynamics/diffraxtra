@@ -73,8 +73,8 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     ``max_steps = len(ts) - 1``, or `diffrax.ConstantStepSize`, with
     ``max_steps = ceil((t1 - t0) / dt0)``, the number of steps diffrax takes.
     `diffrax.SaveAt` may ask for ``t0``, ``t1``, ``steps`` and ``ts``, with at
-    most two of ``ts`` in each step. To save at grid points, ``steps=k`` is
-    faster than ``ts``, which interpolates. ``max_steps=None``, events, dense
+    most two of ``ts`` in each step. What you save sets much of the speed; see
+    Notes. ``max_steps=None``, events, dense
     output, progress meters, ``made_jump`` and a passed-in ``controller_state``
     raise an error.
 
@@ -82,6 +82,35 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     in diffrax, so ``throw=True`` raises. Unlike diffrax, the scan keeps
     stepping after it, so with ``throw=False`` the values and ``stats`` after
     the failure are not diffrax's.
+
+    Notes
+    -----
+    What you save sets most of the cost inside the loop.
+
+    - ``t0`` and ``t1`` add no work to the steps.
+    - ``SaveAt(steps=k)``, without ``ts``, saves once per checkpointed block,
+      at the block's end, when the block size divides ``k``. By default the
+      block size is the largest divisor of ``k`` up to
+      ``ceil(sqrt(max_steps))``, if that divisor is at least half of it. If you
+      set ``checkpoint_every``, pick a divisor of ``k`` yourself. Otherwise
+      every step computes a candidate save, and each block writes the ones
+      that fall due.
+    - ``SaveAt(ts=...)`` costs the most. Every step evaluates its interpolant
+      at the next two save times, whether or not they fall in that step.
+
+    So to save at grid points, use ``steps=k``, and keep ``ts`` for times off
+    the grid.
+
+    Reverse mode keeps the state at the start of each block, about
+    ``sqrt(max_steps)`` copies, and recomputes the steps inside the block. It
+    keeps the buffers of ``ts`` saves and per-step ``steps`` saves with each
+    copy. Block-end saves are kept once.
+
+    Against `diffrax.DirectAdjoint`, the gain is in reverse mode and in
+    ``jax.hessian``; a solve that only runs forward can be slower. Against a
+    hand-written `jax.lax.scan` over the solver's ``step``, each step also runs
+    diffrax's step size controller and state bookkeeping. That shows most when
+    the vector field is cheap.
 
     Examples
     --------

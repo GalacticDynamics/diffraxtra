@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 import jaxmore.loop_strategies as lstrat
 import numpy as np
+import optimistix as optx
 import pytest
 
 from diffraxtra import AbstractDiffEqSolver, DiffEqSolver, VectorizedDenseInterpolation
@@ -237,6 +238,30 @@ def test_empty_batch(strategy, controller):
     )
     assert soln.ys.shape == (0, 5, 3)
     assert soln.evaluate(jnp.array([0.2, 0.7])).shape == (0, 2, 3)
+
+
+@per_element
+def test_per_element_event(strategy):
+    """An event stops each element at its own time, so the times stay per element."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    event = dfx.Event(
+        lambda t, y, args, **kwargs: y[0] - 0.5,  # noqa: ARG005
+        root_finder=optx.Newton(rtol=1e-10, atol=1e-10),
+    )
+    y0 = jnp.array([[1.0, 0.0], [2.0, 0.0]])
+    soln = solver(
+        term,
+        t0=0.0,
+        t1=3.0,
+        dt0=0.1,
+        y0=y0,
+        event=event,
+        saveat=dfx.SaveAt(t1=True),
+        y0_core_ndim=1,
+    )
+    assert soln.ts.shape == (2, 1)
+    # y = y0 exp(-t) reaches 0.5 at t = log(2 y0).
+    assert jnp.allclose(soln.ts[:, 0], jnp.log(2 * y0[:, 0]), rtol=1e-6, atol=0)
 
 
 @per_element

@@ -421,6 +421,9 @@ TRANSFORMS = {
     "vjp": lambda f: lambda p: jax.vjp(f, p)[1](1.0),
     "hessian": jax.hessian,
     "vmap-grad": lambda f: lambda p: jax.vmap(jax.grad(f))(jnp.stack([p, p])),
+    "jvp-of-value": lambda f: lambda p: jax.jvp(jax.value_and_grad(f), (p,), (1.0,))[1][
+        0
+    ],
 }
 
 
@@ -476,7 +479,7 @@ def test_values_kept_bit_for_bit(y0):
 
 
 def test_nan_mode_derivatives_are_nan():
-    """Under EQX_ON_ERROR=nan, a failed check makes derivatives NaN, not 0."""
+    """Under EQX_ON_ERROR=nan, a failed check makes nonzero derivatives NaN."""
     code = """
 import diffrax as dfx, jax, jax.numpy as jnp
 from diffraxtra import ScanAdjoint

@@ -50,7 +50,11 @@ def _write(save_state: Any, rows: Any) -> Any:
 
 @jax.custom_jvp
 def _tie(x: Any, one: Any) -> Any:
-    """Return ``x``, with its tangent multiplied by ``one``."""
+    """Return ``x``, with its tangent multiplied by ``one``.
+
+    The rule ties its primal output too, so a derivative of that output, as in
+    ``jax.jvp(jax.value_and_grad(f), ...)``, is multiplied by ``one`` as well.
+    """
     del one
     return x
 
@@ -61,8 +65,8 @@ def _tie_jvp(primals: Any, tangents: Any) -> Any:
     dx, _ = tangents
     one = one.astype(dx.real.dtype)
     if jnp.iscomplexobj(dx):  # A complex multiply would turn inf * 0 into NaN.
-        return x, jax.lax.complex(dx.real * one, dx.imag * one)
-    return x, dx * one
+        return _tie(x, one), jax.lax.complex(dx.real * one, dx.imag * one)
+    return _tie(x, one), dx * one
 
 
 def _fn_if(pred: Any, fn: Any, t: Any, y: Any, args: Any) -> Any:
@@ -425,8 +429,10 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             )
             # error_if passes tangents and cotangents through unchecked, so under
             # jit a derivative alone would skip it. Multiplying tangents by the
-            # checked 1 makes them depend on it, and makes them NaN under
-            # EQX_ON_ERROR=nan. The values pass through untouched.
+            # checked 1 makes them depend on it, and makes those that depend on
+            # the values NaN under EQX_ON_ERROR=nan. Derivatives JAX knows to be
+            # zero never reach the rule and stay 0. The values pass through
+            # untouched.
             return jax.tree.map(
                 lambda x: _tie(x, one) if eqx.is_inexact_array(x) else x, out
             )

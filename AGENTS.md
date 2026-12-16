@@ -1,11 +1,13 @@
 # diffraxtra — Agent Instructions
 
-`diffraxtra` is two extras for [`diffrax`](https://docs.kidger.site/diffrax/):
+`diffraxtra` is a few extras for [`diffrax`](https://docs.kidger.site/diffrax/):
 `DiffEqSolver`, an `equinox.Module` that pre-configures `diffrax.diffeqsolve`
-behind a callable object, and `VectorizedDenseInterpolation`, which makes the
+behind a callable object; `VectorizedDenseInterpolation`, which makes the
 `diffrax.DenseInterpolation` produced by a batched solve evaluable at
-arbitrarily-shaped arrays of times. A small helper, `fixed_steps`, builds a
-`diffrax.StepTo` grid for a fixed number of steps.
+arbitrarily-shaped arrays of times; and `ScanAdjoint`, a
+`diffrax.AbstractAdjoint` that runs a fixed-step solve as a block-checkpointed
+`lax.scan`. A small helper, `fixed_steps`, builds a `diffrax.StepTo` grid for a
+fixed number of steps.
 
 The design goal is to extend diffrax without diverging from it: follow diffrax's
 own API conventions, keep dependencies minimal, and keep every object a PyTree

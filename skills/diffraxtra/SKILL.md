@@ -15,8 +15,7 @@ description:
 
 # Using diffraxtra Effectively
 
-`diffraxtra` is two extras for [diffrax](https://docs.kidger.site/diffrax/), and
-a small helper:
+`diffraxtra` is a few extras for [diffrax](https://docs.kidger.site/diffrax/):
 
 - **`DiffEqSolver`** — an `equinox.Module` holding a `solver`,
   `stepsize_controller`, `adjoint`, `event` and `max_steps`, callable with the
@@ -30,8 +29,9 @@ a small helper:
 - **`ScanAdjoint()`** — a `diffrax.AbstractAdjoint` that runs a fixed-step solve
   as a `jax.lax.scan`, so reverse and forward mode work together.
 
-Each class comes as an `Abstract*`/`@final` pair of `equinox.Module`s, and each
-has a `plum`-dispatched `from_` constructor.
+`DiffEqSolver` and `VectorizedDenseInterpolation` each come as an
+`Abstract*`/`@final` pair of `equinox.Module`s with a `plum`-dispatched `from_`
+constructor. `ScanAdjoint` is a plain `diffrax.AbstractAdjoint`.
 
 Checked against diffraxtra 1.5.3, diffrax 0.7.0, equinox 0.13.0, plum-dispatch
 2.5.7, jax 0.7.1, Python >=3.11. The supported floor is `diffrax>=0.7.1`.

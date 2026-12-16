@@ -58,11 +58,13 @@ def _write(save_state: Any, rows: Any) -> Any:
 
 def _fn_if(pred: Any, fn: Any, t: Any, y: Any, args: Any) -> Any:
     # Like diffrax, call fn only when a save is due, so an fn whose gradient is
-    # infinite where nothing is saved does not turn the gradient into NaN.
+    # infinite where nothing is saved does not turn the gradient into NaN, and
+    # its side effects run only on saved steps.
+    shape = eqx.filter_eval_shape(fn, t, y, args)
     return jax.lax.cond(
         eqxi.unvmap_any(pred),
         lambda: fn(t, y, args),
-        lambda: jax.tree.map(jnp.zeros_like, fn(t, y, args)),
+        lambda: jax.tree.map(lambda s: jnp.zeros(s.shape, s.dtype), shape),
     )
 
 
@@ -262,9 +264,12 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             y0, tprev, tnext, solver_state, controller_state, result, ts_index, bad = (
                 carry
             )
-            # diffrax ends the last step at the t1 argument, so its derivative
-            # in t1 comes from t1 even when StepTo.ts[-1] is a separate input.
-            tnext = jnp.where(k == n_steps - 1, t1, tnext)
+            # diffrax clips the last step's end to the t1 argument, so its
+            # derivative in t1 comes from t1 even when StepTo.ts[-1] is a
+            # separate input. A single step is not clipped: diffrax starts it
+            # at min(tnext, t1) instead, which carries over from `state`.
+            if n_steps > 1:
+                tnext = jnp.where(k == n_steps - 1, t1, tnext)
             y1, _, dense_info, solver_state, solver_result = solver.step(
                 terms, tprev, tnext, y0, args, solver_state, made_jump=False
             )
@@ -280,6 +285,9 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             tprev_new, tnext_new = (
                 t.astype(tprev.dtype) for t in (tprev_new, tnext_new)
             )
+            # As in diffrax's loop. It changes no value, only how the tangent
+            # splits between the grid and t1 where a step ends at t1.
+            tprev_new = jnp.minimum(tprev_new, t1)
             result = dfx.RESULTS.where(dfx.is_okay(result), solver_result, result)
             interp = solver.interpolation_cls(t0=tprev, t1=tnext, **dense_info)
             # This step's candidate saves, as (pred, t, y), for `_write`.

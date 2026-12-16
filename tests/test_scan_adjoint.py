@@ -317,24 +317,26 @@ def test_solver_failure_propagates():
         f(ScanAdjoint(), throw=True)
 
 
+@pytest.mark.parametrize("n", [1, 10])
 @pytest.mark.parametrize(
     "saveat", [dfx.SaveAt(t1=True), dfx.SaveAt(steps=True)], ids=["t1", "steps"]
 )
-def test_t1_derivative_with_separate_grid(saveat):
-    """The last step ends at ``t1``, so ``t1``'s tangent reaches it."""
-    ts = jnp.linspace(0.0, 1.0, 11)
+def test_t1_derivative_with_separate_grid(saveat, n):
+    """Derivatives in ``t1`` and the grid's end split as diffrax splits them."""
 
-    def f(t1, adjoint):
+    def f(t1, end, adjoint):
+        ts = jnp.linspace(0.0, 1.0, n + 1).at[-1].set(end)
         soln = dfx.diffeqsolve(
             dfx.ODETerm(decay), dfx.Heun(), 0.0, t1, None, 1.0, args=1.3,
-            saveat=saveat, stepsize_controller=dfx.StepTo(ts), max_steps=10,
+            saveat=saveat, stepsize_controller=dfx.StepTo(ts), max_steps=n,
             adjoint=adjoint,
         )  # fmt: skip
         return jnp.sum(soln.ys) + jnp.sum(soln.ts)
 
-    expected = jax.grad(f)(1.0, dfx.DirectAdjoint())
-    assert expected != 0
-    np.testing.assert_allclose(jax.grad(f)(1.0, ScanAdjoint()), expected, rtol=1e-12)
+    grad = jax.grad(f, argnums=(0, 1))
+    expected = grad(1.0, 1.0, dfx.DirectAdjoint())
+    assert expected[0] != 0
+    np.testing.assert_allclose(grad(1.0, 1.0, ScanAdjoint()), expected, rtol=1e-12)
 
 
 # Block size 2 (the default here) saves at block ends; 3 saves every step.

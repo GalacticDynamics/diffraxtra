@@ -418,6 +418,25 @@ class VectorizedDenseInterpolation(AbstractVectorizedDenseInterpolation):
         This does an out-of-place transformation, wrapping the interpolation
         in a `VectorizedDenseInterpolation` with the given ``y_batch_ndim``.
 
+        Examples
+        --------
+        >>> import diffrax as dfx
+        >>> import jax.numpy as jnp
+        >>> from diffraxtra import VectorizedDenseInterpolation
+
+        One solve of a batch of 3 two-vectors puts the batch after the times.
+        ``y_batch_ndim=1`` moves it in front.
+
+        >>> term = dfx.ODETerm(lambda t, y, args: -y)
+        >>> sol = dfx.diffeqsolve(term, dfx.Dopri5(), 0, 1, 0.1, jnp.ones((3, 2)),
+        ...                       saveat=dfx.SaveAt(dense=True))
+        >>> t = jnp.array([0.25, 0.5, 0.75, 1.0])
+        >>> VectorizedDenseInterpolation.apply_to_solution(sol).evaluate(t).shape
+        (4, 3, 2)
+        >>> vec = VectorizedDenseInterpolation.apply_to_solution(sol, y_batch_ndim=1)
+        >>> vec.evaluate(t).shape
+        (3, 4, 2)
+
         """
         if soln.interpolation is None or isinstance(soln.interpolation, cls):  # type: ignore[unreachable]
             return soln

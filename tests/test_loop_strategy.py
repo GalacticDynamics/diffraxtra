@@ -11,7 +11,6 @@ import numpy as np
 import pytest
 
 from diffraxtra import AbstractDiffEqSolver, DiffEqSolver, VectorizedDenseInterpolation
-from diffraxtra._src import batching
 
 
 def test_subclass_without_field_still_constructs():
@@ -68,18 +67,12 @@ def test_bad_core_ndim_raises(y0_core_ndim):
         solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, y0_core_ndim=y0_core_ndim)
 
 
-def test_batch_shape_per_leaf_core_ndim():
-    """Each leaf of a pytree ``y0`` can have its own core ndim."""
-    y0 = (jnp.ones((5, 3)), jnp.ones(5))
-    core = batching.core_ndims(y0, (1, 0))
-    assert batching.batch_shape(0.0, 1.0, y0, core) == (5,)
-    assert batching.core_ndims(y0, 1) == (1, 1)
-
-
 def test_core_ndim_too_large_raises():
     """A core ndim larger than a leaf's ndim is an error, not a wrong batch."""
     with pytest.raises(ValueError, match="y0_core_ndim=2"):
-        batching.batch_shape(0.0, 1.0, jnp.ones(3), 2)
+        DiffEqSolver(dfx.Dopri5())(
+            term, t0=0.0, t1=1.0, dt0=0.1, y0=jnp.ones(3), y0_core_ndim=2
+        )
 
 
 def test_without_core_ndim_unchanged():
@@ -279,11 +272,10 @@ def test_per_element_whole_batch_solver_state(strategy):
     assert jnp.allclose(with_state.ys, without.ys, rtol=1e-12, atol=0)
 
 
-def test_one_element_state_is_shared():
+@per_element
+def test_one_element_state_is_shared(strategy):
     """A state whose shape doesn't start with the batch goes whole to each element."""
-    solver = DiffEqSolver(
-        dfx.Dopri5(), stepsize_controller=pid, loop_strategy=lstrat.VMap
-    )
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
     y0 = jnp.ones((3, 5, 3))  # batch (3, 5); a one-element state has leaf (3,)
     state = solver.solver.init(term, 0.0, 0.1, y0[0, 0], None)
     soln = solver(

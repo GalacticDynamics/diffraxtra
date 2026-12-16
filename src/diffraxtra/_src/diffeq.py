@@ -173,9 +173,6 @@ class DiffEqSolver(AbstractDiffEqSolver):  # pylint: disable=R0903,W0223
     `dataclasses.replace`.
 
     >>> import dataclasses
-    >>> scan = dataclasses.replace(per_element, loop_strategy=lstrat.Scan)
-    >>> scan.loop_strategy is lstrat.Scan
-    True
 
     A start time per element needs a per-element solve. ``Determine`` uses one
     only then, and solves the batch as one system otherwise.

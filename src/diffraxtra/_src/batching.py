@@ -4,7 +4,7 @@ This module is private. See `diffraxtra` for the public API.
 
 """
 
-__all__ = ["batch_shape", "core_ndims", "solve_batched"]
+__all__ = ["solve_batched"]
 
 import dataclasses
 from collections.abc import Callable

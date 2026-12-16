@@ -90,12 +90,13 @@ is an example run by [sybil](https://sybil.readthedocs.io) from
   MyST parser as plain code, so a claim made there only becomes a test if you
   write it as an `assert`. Fence a block ` ```py ` to have it collected but not
   run — use that for examples that are meant to fail or are pseudocode.
-- **diffrax 0.6 and 0.7 print different `repr`s**, and CI tests both. Nothing is
-  skipped for it: the examples elide the parts diffrax owns — field ordering,
-  whether defaults are printed, `weak_i64` vs `i64`, `<class '...'>` vs the bare
-  path — with `...` under `ELLIPSIS`, and stay exact on what diffraxtra owns. A
-  new example that pastes a diffrax `repr` verbatim passes locally and fails
-  CI's oldest-dependency job; elide the varying tokens instead of guarding it.
+- **diffrax releases print different `repr`s**, and CI tests the oldest and the
+  newest. Nothing is skipped for it: the examples elide the parts diffrax owns —
+  field ordering, whether defaults are printed, `weak_i64` vs `i64`,
+  `<class '...'>` vs the bare path — with `...` under `ELLIPSIS`, and stay exact
+  on what diffraxtra owns. A new example that pastes a diffrax `repr` verbatim
+  passes locally and fails CI's oldest-dependency job; elide the varying tokens
+  instead of guarding it.
 - x64 is enabled in `conftest.py`, which is why the examples print `f64[…]`.
 - `filterwarnings = ["error"]` — a new warning anywhere is a test failure.
 - Output is matched with `ELLIPSIS | NORMALIZE_WHITESPACE`; that is what makes
@@ -131,7 +132,7 @@ is an example run by [sybil](https://sybil.readthedocs.io) from
 - **`jax` and `numpy` are imported in `src/` but not declared** in
   `[project.dependencies]` (which lists `diffrax`, `equinox`, `jaxtyping`,
   `plum-dispatch`, `typing_extensions`). They arrive transitively.
-- **CI runs `--resolution lowest`**, so new code must work on `diffrax>=0.6.2`,
+- **CI runs `--resolution lowest`**, so new code must work on `diffrax>=0.7.1`,
   not just the newest release. Because that lowers _transitive_ deps too, a
   dependency that only publishes an old sdist can break the job during install,
   before a single test runs — hence the transitive lower bounds in
@@ -153,7 +154,7 @@ is an example run by [sybil](https://sybil.readthedocs.io) from
 
 ## Dependencies
 
-`diffrax>=0.6.2`, `equinox>=0.11.10`, `jaxtyping>=0.2.35`,
+`diffrax>=0.7.1`, `equinox>=0.11.10`, `jaxtyping>=0.2.35`,
 `plum-dispatch>=2.5.7`, `typing_extensions>=4.12.2`; Python >=3.11. Minimum
 supported versions follow
 [SPEC 0](https://scientific-python.org/specs/spec-0000/).

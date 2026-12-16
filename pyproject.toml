@@ -167,6 +167,7 @@ src = ["src"]
     "D107",    # Missing docstring in `__init__`
     "D203",     # 1 blank line required before class docstring
     "D213",     # Multi-line docstring summary should start at the first line
+    "EM",       # Exception must not use a string literal; allow messages inline
     "F722",    # Syntax error in forward annotation  <- jaxtyping
     "F811",     # Redefinition of unused '...'  (for plum-dispatch)
     "F821",    # undefined name  <- jaxtyping
@@ -177,6 +178,7 @@ src = ["src"]
     "RUF022",   # `__all__` is not sorted
     "TD002",    # Missing author in TODO
     "TD003",    # Missing issue link on the line following this TODO
+    "TRY003",   # Long messages outside the exception class
     "UP037",   # Remove quote from type annotation  <- jaxtyping
   ]
 

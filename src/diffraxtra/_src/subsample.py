@@ -64,11 +64,10 @@ def _subsample_interpolation(
     # The two interpolation layouts each require shape and reconstruction metadata.
     # pylint: disable=too-many-locals
     if interp.ts.ndim != 1:
-        msg = (
+        raise ValueError(
             "Use jax.vmap(subsample) or VectorizedDenseInterpolation "
             "for batched solutions."
         )
-        raise ValueError(msg)
     capacity = interp.ts.shape[0] - 1
     if max_steps >= capacity:
         return interp
@@ -194,16 +193,13 @@ def subsample(soln: dfx.Solution, /, *, max_steps: int) -> dfx.Solution:
 
     """
     if isinstance(max_steps, bool):
-        msg = "max_steps must be a positive integer."
-        raise TypeError(msg)
+        raise TypeError("max_steps must be a positive integer.")
     try:
         max_steps = operator.index(max_steps)
     except TypeError as error:
-        msg = "max_steps must be a static positive integer."
-        raise TypeError(msg) from error
+        raise TypeError("max_steps must be a static positive integer.") from error
     if max_steps < 1:
-        msg = "max_steps must be positive."
-        raise ValueError(msg)
+        raise ValueError("max_steps must be positive.")
 
     interp = cast("Any", soln.interpolation)
     if isinstance(interp, VectorizedDenseInterpolation):
@@ -214,10 +210,8 @@ def subsample(soln: dfx.Solution, /, *, max_steps: int) -> dfx.Solution:
     elif isinstance(interp, dfx.DenseInterpolation):
         new_interp = _subsample_interpolation(interp, max_steps)
     elif interp is None:
-        msg = "subsample requires a dense solution; use SaveAt(dense=True)."
-        raise ValueError(msg)
+        raise ValueError("subsample requires a dense solution; use SaveAt(dense=True).")
     else:
-        msg = "subsample requires a diffrax.DenseInterpolation."
-        raise TypeError(msg)
+        raise TypeError("subsample requires a diffrax.DenseInterpolation.")
     result: dfx.Solution = eqx.tree_at(lambda x: x.interpolation, soln, new_interp)
     return result

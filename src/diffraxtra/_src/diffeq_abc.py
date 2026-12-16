@@ -235,8 +235,7 @@ def from_(
 
     """
     if type(obj) is not cls:  # pylint: disable=unidiomatic-typecheck
-        msg = f"Cannot convert {type(obj)} to {cls}"
-        raise TypeError(msg)
+        raise TypeError(f"Cannot convert {type(obj)} to {cls}")
     return obj
 
 

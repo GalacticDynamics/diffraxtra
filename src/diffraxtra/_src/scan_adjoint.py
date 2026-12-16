@@ -128,8 +128,9 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
 
     def __check_init__(self) -> None:
         if self.checkpoint_every is not None and self.checkpoint_every < 1:
-            msg = f"checkpoint_every must be at least 1, got {self.checkpoint_every}"
-            raise ValueError(msg)
+            raise ValueError(
+                f"checkpoint_every must be at least 1, got {self.checkpoint_every}"
+            )
 
     def loop(  # noqa: C901  # pylint: disable=too-many-arguments,too-many-locals,too-many-statements
         self,
@@ -153,42 +154,34 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
         """Run the solve. Called by `diffrax.diffeqsolve`."""
         del throw, passed_solver_state
         if type(stepsize_controller) not in (dfx.ConstantStepSize, dfx.StepTo):
-            msg = (
+            raise TypeError(
                 "ScanAdjoint needs fixed steps: diffrax.StepTo or "
                 "diffrax.ConstantStepSize, got "
                 f"{type(stepsize_controller).__name__}."
             )
-            raise TypeError(msg)
         if max_steps is None:
-            msg = (
+            raise ValueError(
                 "ScanAdjoint needs max_steps to be the exact number of steps, not None."
             )
-            raise ValueError(msg)
         if (
             isinstance(stepsize_controller, dfx.StepTo)
             and len(stepsize_controller.ts) - 1 != max_steps
         ):
-            msg = (
+            raise ValueError(
                 "ScanAdjoint takes exactly max_steps steps, so with diffrax.StepTo "
                 f"max_steps must be len(ts) - 1 = {len(stepsize_controller.ts) - 1}, "
                 f"got {max_steps}."
             )
-            raise ValueError(msg)
         if event is not None:
-            msg = "ScanAdjoint does not support events."
-            raise ValueError(msg)
+            raise ValueError("ScanAdjoint does not support events.")
         if saveat.dense:
-            msg = "ScanAdjoint does not support SaveAt(dense=True)."
-            raise ValueError(msg)
+            raise ValueError("ScanAdjoint does not support SaveAt(dense=True).")
         if not isinstance(progress_meter, dfx.NoProgressMeter):
-            msg = "ScanAdjoint does not support progress meters."
-            raise TypeError(msg)
+            raise TypeError("ScanAdjoint does not support progress meters.")
         if init_state.made_jump is not False:
-            msg = "ScanAdjoint does not support made_jump."
-            raise ValueError(msg)
+            raise ValueError("ScanAdjoint does not support made_jump.")
         if passed_controller_state:
-            msg = "ScanAdjoint does not support passing controller_state."
-            raise ValueError(msg)
+            raise ValueError("ScanAdjoint does not support passing controller_state.")
 
         if isinstance(stepsize_controller, dfx.ConstantStepSize):
             # diffrax counts the steps of ConstantStepSize like this.

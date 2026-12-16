@@ -380,15 +380,20 @@ def test_ts_fn_runs_only_when_saving():
     assert jax.grad(f)(1.0, ScanAdjoint()) == expected
 
 
-def test_one_constant_step_short_of_t1_raises():
-    """Diffrax takes two steps here, while ``ceil((t1 - t0) / dt0)`` is 1."""
-    dt0 = float(np.nextafter(1.0, 0.0))
-    for max_steps in (1, 2):
-        with pytest.raises(Exception, match="ConstantStepSize"):
-            dfx.diffeqsolve(
-                dfx.ODETerm(decay), dfx.Euler(), 0.0, 1.0, dt0, 1.0, args=1.0,
-                max_steps=max_steps, adjoint=ScanAdjoint(), throw=False,
-            )  # fmt: skip
+# diffrax takes 2 steps where the count is 1, and 1 where it is 2.
+@pytest.mark.parametrize(
+    ("t0", "t1", "dt0"),
+    [(0.0, 1.0, float(np.nextafter(1.0, 0.0))), (1e6, 1e6 + 1.0, 1.0 - 1e-11)],
+    ids=["short", "rounds-onto-t1"],
+)
+@pytest.mark.parametrize("max_steps", [1, 2])
+def test_constant_step_count_changed_by_rounding_raises(t0, t1, dt0, max_steps):
+    """The first step's end rounding across ``t1`` changes diffrax's count."""
+    with pytest.raises(Exception, match="ConstantStepSize"):
+        dfx.diffeqsolve(
+            dfx.ODETerm(decay), dfx.Euler(), t0, t1, dt0, 1.0, args=1.0,
+            max_steps=max_steps, adjoint=ScanAdjoint(), throw=False,
+        )  # fmt: skip
 
 
 def test_integer_grid():

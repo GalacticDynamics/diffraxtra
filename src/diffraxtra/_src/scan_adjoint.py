@@ -216,16 +216,18 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
         if isinstance(stepsize_controller, dfx.ConstantStepSize):
             # diffrax counts the steps of ConstantStepSize like this.
             n = jnp.ceil((t1 - t0) / eqxi.nextafter(dt0))
-            # diffrax does not snap a first step to t1, so one step that stops
-            # short of t1 is followed by a second, tiny one.
-            short = (n == 1) & ((t0 + dt0 - t1) * jnp.sign(dt0) < 0)
+            # diffrax ends the first step at min(t0 + dt0, t1) and does not snap
+            # it to t1, so rounding in t0 + dt0 can change the count by one.
+            # (Here the times and dt0 already point forward.)
+            off = (n > 0) & ((n == 1) != (t0 + dt0 >= t1))
             y = eqx.error_if(
                 init_state.y,
-                (n != max_steps) | short,
+                (n != max_steps) | off,
                 "ScanAdjoint with diffrax.ConstantStepSize needs max_steps to be the "
-                "number of steps diffrax takes, ceil((t1 - t0) / dt0) up to "
-                "rounding in dt0. diffraxtra.fixed_steps makes a diffrax.StepTo "
-                "grid for an exact number of steps.",
+                "number of steps diffrax takes, ceil((t1 - t0) / dt0), and a dt0 "
+                "for which rounding does not change that count. "
+                "diffraxtra.fixed_steps makes a diffrax.StepTo grid for an exact "
+                "number of steps.",
             )
             init_state = eqx.tree_at(lambda s: s.y, init_state, y)
 

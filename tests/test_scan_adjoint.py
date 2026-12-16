@@ -1,6 +1,9 @@
 """`ScanAdjoint` must match `DirectAdjoint`."""
 
 import functools as ft
+import os
+import subprocess
+import sys
 
 import diffrax as dfx
 import jax
@@ -467,10 +470,33 @@ def test_values_kept_bit_for_bit(y0):
             saveat=dfx.SaveAt(t0=True, steps=True),
         ).ys  # fmt: skip
 
-    def bits(x):
-        return np.asarray(x).view(np.uint8)
+    np.testing.assert_array_equal(
+        *(np.asarray(f(a)).view(np.uint8) for a in (ScanAdjoint(), dfx.DirectAdjoint()))
+    )
 
-    np.testing.assert_array_equal(bits(f(ScanAdjoint())), bits(f(dfx.DirectAdjoint())))
+
+def test_nan_mode_derivatives_are_nan():
+    """Under EQX_ON_ERROR=nan, a failed check makes derivatives NaN, not 0."""
+    code = """
+import diffrax as dfx, jax, jax.numpy as jnp
+from diffraxtra import ScanAdjoint
+jax.config.update("jax_enable_x64", True)
+def f(a):
+    return dfx.diffeqsolve(
+        dfx.ODETerm(lambda t, y, a: -a * y), dfx.Euler(), 0.0, 1.0, 0.34, 1.0,
+        args=a, max_steps=4, throw=False, adjoint=ScanAdjoint()).ys[-1]
+g = jax.grad(f)
+print(f(1.3), g(1.3), jax.jit(g)(1.3), jax.jvp(f, (1.3,), (1.0,))[1])
+"""
+    env = {**os.environ, "EQX_ON_ERROR": "nan"}
+    out = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert out == ["nan"] * 4, out
 
 
 def test_integer_grid():

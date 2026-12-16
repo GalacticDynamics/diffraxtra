@@ -220,15 +220,12 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
         subs_def: Any = jax.tree.structure(saveat.subs, is_leaf=_is_subsaveat)
         # Saves every k steps fall on block ends when the block size divides k.
         # Then a block saves once, instead of every step offering a save.
-        every = [int(sub.steps) for sub in subs if sub.steps and sub.ts is None]
-        if every and self.checkpoint_every is None:
-            k = math.gcd(*every)
+        every = [int(sub.steps) if sub.ts is None else 0 for sub in subs]
+        k = math.gcd(*every)
+        if k and self.checkpoint_every is None:
             d = max(d for d in range(1, min(k, block_size) + 1) if k % d == 0)
             block_size = d if 2 * d >= block_size else block_size
-        at_end = [
-            bool(sub.steps) and sub.ts is None and int(sub.steps) % block_size == 0
-            for sub in subs
-        ]
+        at_end = [e > 0 and e % block_size == 0 for e in every]
 
         def step(  # pylint: disable=too-many-locals
             carry: tuple[Any, ...], k: jax.Array
@@ -278,9 +275,9 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             carry = (y1, tprev_new, tnext_new, solver_state, controller_state, result)
             return (*carry, ts_index, bad), rows
 
-        # ponytail: reverse mode stores the save buffers at every block start,
-        # about sqrt(max_steps) copies. Keep the block-end saves out of the carry
-        # if that memory matters.
+        # ponytail: reverse mode stores the ts save buffers at every block start,
+        # about sqrt(max_steps) copies. Block-end saves are scan outputs, so
+        # they are stored once.
         @ft.partial(jax.checkpoint, prevent_cse=False)
         def block(carry: Any, ks: jax.Array) -> tuple[Any, list[Any]]:
             inner, saves = carry
@@ -317,19 +314,10 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
             if remainder:
                 carry, last = block(carry, ks[split:])
                 ends = jax.tree.map(lambda a, b: jnp.concat([a, b[None]]), ends, last)
-            (
-                (
-                    y,
-                    tprev,
-                    tnext,
-                    solver_state,
-                    controller_state,
-                    result,
-                    ts_index,
-                    bad,
-                ),
-                (saves),
-            ) = carry
+            inner, saves = carry
+            y, tprev, tnext, solver_state, controller_state, result, ts_index, bad = (
+                inner
+            )
             saves = [
                 _write(ss, jax.tree.map(lambda x: x[:, None], e))
                 for ss, e in zip(saves, ends, strict=True)

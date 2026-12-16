@@ -285,8 +285,6 @@ assert jnp.allclose(jax.hessian(y1)(2.0), jnp.exp(-2.0), atol=1e-3)  # y = exp(-
 To save at grid points, use `SaveAt(steps=k)` rather than `SaveAt(ts=...)`: `ts`
 interpolates every step, and `steps=k` saves once per checkpointed block. The
 `ScanAdjoint` docstring lists what raises an error.
-`ScanAdjoint(checkpoint_every=k)` sets how many steps reverse mode recomputes
-per stored state (default `ceil(sqrt(max_steps))`).
 
 ## What is static, and what retraces
 

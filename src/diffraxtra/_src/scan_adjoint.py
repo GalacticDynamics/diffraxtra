@@ -115,6 +115,11 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     equinox replaces the integer outputs, including ``stats`` and ``result``, with
     the largest integer.
 
+    Raising an error from compiled code uses a host callback, which
+    `jax.export` cannot serialise. Diffrax's own ``throw=True`` has the same
+    limit. To export a solve, set ``EQX_ON_ERROR=nan`` in the environment, so
+    that a failed check gives NaN and the compiled code has no callback.
+
     Notes
     -----
     The saves you ask for change how much work each step does.

@@ -282,11 +282,10 @@ def y1(a):
 assert jnp.allclose(jax.hessian(y1)(2.0), jnp.exp(-2.0), atol=1e-3)  # y = exp(-a)
 ```
 
-To save at grid points, use `SaveAt(steps=k)` rather than `SaveAt(ts=...)`: `ts`
-interpolates every step, while `steps=k` saves at block ends with no extra work
-in the steps when the block size divides `k`. By default `ScanAdjoint` picks
-such a block size when `k` has a divisor near `sqrt(max_steps)`. The
-`ScanAdjoint` docstring lists what raises an error.
+To save at grid points, use `SaveAt(steps=k)` rather than `SaveAt(ts=...)`,
+which interpolates every step. By default `ScanAdjoint` picks a block size that
+divides `k` when `k` has a divisor near `sqrt(max_steps)`, and then `steps=k`
+saves at block ends with no extra work in the steps.
 
 ## What is static, and what retraces
 

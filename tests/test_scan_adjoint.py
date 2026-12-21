@@ -103,11 +103,9 @@ def assert_same(a, b):
 
 
 SOLVERS = [dfx.Euler(), dfx.Heun(), dfx.Tsit5(), dfx.SemiImplicitEuler()]
-SOLVER_IDS = [type(s).__name__ for s in SOLVERS]
-SAVEATS = ["ts_grid", "steps_3", "fn", "subs"]
 
 
-@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+@pytest.mark.parametrize("solver", SOLVERS, ids=lambda s: type(s).__name__)
 @pytest.mark.parametrize("controller", ["stepto", "constant"])
 @pytest.mark.parametrize("backward", [False, True], ids=["forward", "backward"])
 def test_matches_direct(solver, controller, backward):
@@ -116,7 +114,7 @@ def test_matches_direct(solver, controller, backward):
     assert_same(solve(ScanAdjoint(), **kw), solve(dfx.DirectAdjoint(), **kw))
 
 
-@pytest.mark.parametrize("saveat", SAVEATS)
+@pytest.mark.parametrize("saveat", ["ts_grid", "steps_3", "fn", "subs"])
 @pytest.mark.parametrize("controller", ["stepto", "constant"])
 @pytest.mark.parametrize("backward", [False, True], ids=["forward", "backward"])
 def test_saveat(saveat, controller, backward):
@@ -135,7 +133,7 @@ def loss(adjoint, solver, controller="stepto"):
     return f
 
 
-@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+@pytest.mark.parametrize("solver", SOLVERS, ids=lambda s: type(s).__name__)
 def test_derivatives(solver):
     """``grad``, ``jvp`` and ``jacfwd(jacrev)`` agree with DirectAdjoint."""
     w = jnp.array([1.3, 0.8])
@@ -225,19 +223,6 @@ def test_sde():
     np.testing.assert_allclose(grad(ScanAdjoint()), grad(dfx.DirectAdjoint()))
 
 
-def _solve_with(**kw):
-    """Solve `decay` with `ScanAdjoint`, overriding `diffeqsolve` arguments."""
-    t0, t1, stepto, n = fixed_steps(0.0, DT, N)
-    kw = {
-        "stepsize_controller": stepto,
-        "max_steps": n,
-        "dt0": None,
-        "t1": t1,
-        "adjoint": ScanAdjoint(),
-    } | kw
-    return dfx.diffeqsolve(dfx.ODETerm(decay), dfx.Euler(), t0, y0=1.0, args=1.3, **kw)
-
-
 class _StepTo(dfx.StepTo):
     """A subclass may reject steps, which the scan would ignore."""
 
@@ -280,9 +265,17 @@ class _StepTo(dfx.StepTo):
     ],
 )
 def test_raises(kw, error, match):
-    """Unsupported requests raise."""
+    """Unsupported requests raise, when ``diffeqsolve`` arguments are overridden."""
+    t0, t1, stepto, n = fixed_steps(0.0, DT, N)
+    kw = {
+        "stepsize_controller": stepto,
+        "max_steps": n,
+        "dt0": None,
+        "t1": t1,
+        "adjoint": ScanAdjoint(),
+    } | kw
     with pytest.raises(error, match=match):
-        _solve_with(**kw)
+        dfx.diffeqsolve(dfx.ODETerm(decay), dfx.Euler(), t0, y0=1.0, args=1.3, **kw)
 
 
 def test_checkpoint_every_positive():

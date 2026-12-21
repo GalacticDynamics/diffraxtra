@@ -109,8 +109,11 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     stepping after it, so with ``throw=False`` the values and ``stats`` after
     the failure are not diffrax's.
 
-    The checks that raise these errors are `equinox.error_if` checks, so
-    ``EQX_ON_ERROR=off`` turns them off, as it does diffrax's own.
+    The checks that raise these errors are `equinox.branched_error_if` checks, so
+    ``EQX_ON_ERROR=off`` turns them off, as it does diffrax's own. With
+    ``EQX_ON_ERROR=nan`` a failed check makes every floating-point output NaN, and
+    equinox replaces the integer outputs, including ``stats`` and ``result``, with
+    the largest integer.
 
     Notes
     -----

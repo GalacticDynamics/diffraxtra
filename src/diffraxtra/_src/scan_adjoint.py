@@ -169,8 +169,6 @@ class ScanAdjoint(dfx.AbstractAdjoint):  # pylint: disable=too-few-public-method
     >>> jax.hessian(y1)(2.0).round(3)
     Array(0.135, dtype=float64...)
 
-    It takes exactly ``max_steps`` steps, so a different count raises.
-
     >>> dfx.diffeqsolve(term, dfx.Heun(), t0, t1, None, 1.0, args=2.0,
     ...                 stepsize_controller=stepto, max_steps=50,
     ...                 adjoint=ScanAdjoint())

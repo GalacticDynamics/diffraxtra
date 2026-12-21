@@ -495,6 +495,39 @@ print(f(1.3), g(1.3), jax.jit(g)(1.3), jax.jvp(f, (1.3,), (1.0,))[1])
     assert out == ["nan"] * 4, out
 
 
+@pytest.mark.parametrize("controller", ["stepto", "constant"])
+def test_export_under_nan_mode(controller):
+    """Under EQX_ON_ERROR=nan a solve exports, with no host callback."""
+    pytest.importorskip("jax.export")  # Needs absl on old jax.
+    code = f"""
+import diffrax as dfx, jax, jax.numpy as jnp
+from jax import export
+from diffraxtra import ScanAdjoint
+jax.config.update("jax_enable_x64", True)
+ts = jnp.linspace(0.0, 1.0, 11)
+if "{controller}" == "stepto":
+    ctrl, dt0 = dfx.StepTo(ts=ts), None
+else:
+    ctrl, dt0 = dfx.ConstantStepSize(), 0.1
+def f(adjoint, a):
+    return dfx.diffeqsolve(
+        dfx.ODETerm(lambda t, y, a: -a * y), dfx.Euler(), 0.0, 1.0, dt0, 1.0,
+        args=a, stepsize_controller=ctrl, max_steps=10, adjoint=adjoint).ys[-1]
+exp = export.export(jax.jit(lambda a: f(ScanAdjoint(), a)))(jnp.float64(1.3))
+print("callback" in exp.mlir_module(), exp.call(1.3), f(dfx.DirectAdjoint(), 1.3))
+"""
+    env = {**os.environ, "EQX_ON_ERROR": "nan"}
+    callback, ours, theirs = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert callback == "False"
+    np.testing.assert_allclose(float(ours), float(theirs), rtol=1e-12)
+
+
 def test_integer_grid():
     """An integer `diffrax.StepTo` grid steps in diffrax's float time."""
 

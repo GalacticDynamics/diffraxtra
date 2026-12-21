@@ -7,12 +7,14 @@ __all__ = [
     "VectorizedDenseInterpolation",
     "fixed_steps",
     "subsample",
+    "ScanAdjoint",
 ]
 
 from ._src import (
     AbstractDiffEqSolver,
     AbstractVectorizedDenseInterpolation,
     DiffEqSolver,
+    ScanAdjoint,
     VectorizedDenseInterpolation,
     fixed_steps,
 )

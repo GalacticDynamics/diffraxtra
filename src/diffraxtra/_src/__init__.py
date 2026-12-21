@@ -8,6 +8,7 @@ __all__ = [
     "AbstractVectorizedDenseInterpolation",
     "VectorizedDenseInterpolation",
     "fixed_steps",
+    "ScanAdjoint",
 ]
 
 from .diffeq import DiffEqSolver
@@ -16,4 +17,5 @@ from .interp import (
     AbstractVectorizedDenseInterpolation,
     VectorizedDenseInterpolation,
 )
+from .scan_adjoint import ScanAdjoint
 from .steps import fixed_steps

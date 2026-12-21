@@ -9,13 +9,13 @@ description:
   `apply_to_solution` appears, when a per-call `max_steps` or `event` override
   is needed, when `max_steps=None` conflicts with a `diffrax.SaveAt`, when a
   `DiffEqSolver` recompiles on every call, or when running a fixed number of
-  `diffrax.StepTo` steps with `fixed_steps`.
+  `diffrax.StepTo` steps with `fixed_steps`, or when a fixed-step solve needs
+  `jax.hessian` or other forward-over-reverse autodiff (`ScanAdjoint`).
 ---
 
 # Using diffraxtra Effectively
 
-`diffraxtra` is two extras for [diffrax](https://docs.kidger.site/diffrax/), and
-a small helper:
+`diffraxtra` is a few extras for [diffrax](https://docs.kidger.site/diffrax/):
 
 - **`DiffEqSolver`** — an `equinox.Module` holding a `solver`,
   `stepsize_controller`, `adjoint`, `event` and `max_steps`, callable with the
@@ -26,9 +26,12 @@ a small helper:
   **arbitrarily-shaped** array of times, without you writing the `jax.vmap`.
 - **`fixed_steps(t0, dt, n_steps)`** — the `(t0, t1, StepTo, max_steps)` for
   `n_steps` fixed steps of size `dt`, with `t0` and `dt` allowed to be traced.
+- **`ScanAdjoint()`** — a `diffrax.AbstractAdjoint` that runs a fixed-step solve
+  as a `jax.lax.scan`, so reverse and forward mode work together.
 
-Each class comes as an `Abstract*`/`@final` pair of `equinox.Module`s, and each
-has a `plum`-dispatched `from_` constructor.
+`DiffEqSolver` and `VectorizedDenseInterpolation` each come as an
+`Abstract*`/`@final` pair of `equinox.Module`s with a `plum`-dispatched `from_`
+constructor. `ScanAdjoint` is a plain `diffrax.AbstractAdjoint`.
 
 Checked against diffraxtra 1.5.3, diffrax 0.7.0, equinox 0.13.0, plum-dispatch
 2.5.7, jax 0.7.1, Python >=3.11. The supported floor is `diffrax>=0.7.1`.
@@ -254,6 +257,37 @@ assert jnp.allclose(final_y(2.0, -0.01), -0.5)  # backward: 1 + (1**2 - 2**2) / 
 assert jnp.allclose(jax.grad(final_y, argnums=1)(1.0, 0.01), 200.0)  # n_steps * t1
 ```
 
+## Hessians of fixed-step solves: `ScanAdjoint`
+
+diffrax's default `RecursiveCheckpointAdjoint` has no forward mode, so
+`jax.hessian` and `jax.jacfwd(jax.jacrev(...))` fail through it.
+`diffrax.DirectAdjoint` supports both modes but runs diffrax's whole adaptive
+loop. `ScanAdjoint` runs exactly `max_steps` steps as a block-checkpointed
+`jax.lax.scan`. Use it with `fixed_steps`:
+
+```python
+from diffraxtra import ScanAdjoint
+
+t0, t1, stepto, _ = fixed_steps(0.0, 0.01, 100)
+scan_solver = DiffEqSolver(
+    dfx.Heun(), stepsize_controller=stepto, adjoint=ScanAdjoint()
+)
+decay = dfx.ODETerm(lambda t, y, a: -a * y)
+
+
+def y1(a):
+    return scan_solver(decay, t0, t1, None, 1.0, args=a).ys[-1]
+
+
+assert jnp.allclose(jax.hessian(y1)(2.0), jnp.exp(-2.0), atol=1e-3)  # y = exp(-a)
+```
+
+To save at grid points, use `SaveAt(steps=k)` rather than `SaveAt(ts=...)`: `ts`
+interpolates every step, while `steps=k` saves at block ends with no extra work
+in the steps when the block size divides `k`. By default `ScanAdjoint` picks
+such a block size when `k` has a divisor near `sqrt(max_steps)`. The
+`ScanAdjoint` docstring lists what raises an error.
+
 ## What is static, and what retraces
 
 `AbstractDiffEqSolver.__call__` is wrapped in `eqx.filter_jit`, so the whole
@@ -376,6 +410,6 @@ compile-time constant everywhere it is used.
 diffraxtra reads `diffrax.diffeqsolve`'s defaults out of its signature at import
 time, so the 4096 that `max_steps="auto"` falls back to, the default `adjoint`,
 and the default `stepsize_controller` are diffrax's values, and change when
-diffrax changes. `diffrax>=0.7.1` is the supported floor and is tested in CI;
-minimum supported versions follow
+diffrax changes. `diffrax>=0.7.1,<0.8` is the supported range and both ends are
+tested in CI; minimum supported versions follow
 [SPEC 0](https://scientific-python.org/specs/spec-0000/).

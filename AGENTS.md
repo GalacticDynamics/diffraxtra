@@ -50,7 +50,7 @@ the ABC.
 | [\_src/interp.py](src/diffraxtra/_src/interp.py)             | `AbstractVectorizedDenseInterpolation` and `VectorizedDenseInterpolation`: the batch-flattening `__init__`, the doubly-vmapped `evaluate`, the `DenseInterpolation` property forwards, and three `from_` overloads |
 | [\_src/steps.py](src/diffraxtra/_src/steps.py)               | `fixed_steps`: the `optimization_barrier`-wrapped `StepTo` grid and `(t0, t1, StepTo, max_steps)`                                                                                                                  |
 | [\_src/scan_adjoint.py](src/diffraxtra/_src/scan_adjoint.py) | `ScanAdjoint`: a `diffrax.AbstractAdjoint` (not an abstract/final pair) whose `loop` swaps diffrax's outer while loop for a block-checkpointed `lax.scan`                                                          |
-| [\_src/batching.py](src/diffraxtra/_src/batching.py)     | `solve_batched`: the `loop_strategy` / `y0_core_ndim` path of `__call__` — resolves `Determine`, solves the batch as one system (`NoLoop`) or per element through `jaxmore.loop`, and returns it batch-first       |
+| [\_src/batching.py](src/diffraxtra/_src/batching.py)         | `solve_batched`: the `loop_strategy` / `y0_core_ndim` path of `__call__` — resolves `Determine`, solves the batch as one system (`NoLoop`) or per element through `jaxmore.loop`, and returns it batch-first       |
 | [conftest.py](conftest.py)                                   | sybil collection and x64                                                                                                                                                                                           |
 
 `__call__` is **two** methods: a `@dispatch`ed positional one on the class, and
@@ -168,10 +168,10 @@ example run by [sybil](https://sybil.readthedocs.io) from
 
 ## Dependencies
 
-`diffrax>=0.7.1`, `equinox>=0.13.1`, `jax>=0.7.2`, `jaxmore>=0.5`,
-`jaxtyping>=0.3.7`, `optimistix>=0.0.10` and `packaging>=24.0` (transitive,
-floored for jax 0.7), `plum-dispatch>=2.5.7`, `typing_extensions>=4.12.2`;
-Python >=3.11. Minimum supported versions follow
+`diffrax>=0.7.1,<0.8`, `equinox>=0.13.1`, `jax>=0.7.2`, `jaxmore>=0.5`,
+`jaxtyping>=0.3.7`, `packaging>=24.0` (transitive, for jaxmore),
+`plum-dispatch>=2.5.7`, `typing_extensions>=4.12.2`; Python >=3.11. Minimum
+supported versions follow
 [SPEC 0](https://scientific-python.org/specs/spec-0000/).
 
 ## Code graph

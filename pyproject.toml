@@ -31,10 +31,8 @@
     "jax>=0.7.2",
     "jaxmore>=0.5",
     "jaxtyping>=0.3.7",
-    # Not imported here, but needed under jax>=0.7: optimistix (via diffrax)
-    # uses `jax.core.Jaxpr` before 0.0.10, and jaxmore's `optional-dependencies`
-    # passes `validate=` to `packaging.utils.canonicalize_name`, new in 23.2.
-    "optimistix>=0.0.10",
+    # Not imported here: jaxmore's `optional-dependencies` passes `validate=` to
+    # `packaging.utils.canonicalize_name`, which packaging added in 23.2.
     "packaging>=24.0",
     "plum-dispatch>=2.5.7",
     "typing_extensions>=4.12.2",

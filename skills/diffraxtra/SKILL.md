@@ -33,8 +33,8 @@ description:
 `Abstract*`/`@final` pair of `equinox.Module`s with a `plum`-dispatched `from_`
 constructor. `ScanAdjoint` is a plain `diffrax.AbstractAdjoint`.
 
-Checked against diffraxtra 1.5.3, diffrax 0.7.0, equinox 0.13.0, plum-dispatch
-2.5.7, jax 0.7.1, Python >=3.11. The supported floor is `diffrax>=0.7.1`.
+Checked against diffraxtra 1.8.0, diffrax 0.7.2, equinox 0.13.8, plum-dispatch
+2.9.0, jax 0.10.2, Python >=3.11. The supported floor is `diffrax>=0.7.1`.
 
 ## Quick start
 

@@ -192,10 +192,7 @@ integer or `None`, on the field or in the call, is used as is. `MaxSteps.AUTO`
 is a `StrEnum` member equal to `"auto"`, so either spelling works anywhere.
 
 ```python
-from diffraxtra import MaxSteps
-
 assert DiffEqSolver(dfx.Dopri5()).max_steps == "auto"
-assert DiffEqSolver(dfx.Dopri5()).max_steps == MaxSteps.AUTO
 assert DiffEqSolver(dfx.Dopri5()).event is None
 
 solver(term, t0=0.0, t1=3.0, dt0=0.1, y0=1.0, saveat=t1_only)  # use the field

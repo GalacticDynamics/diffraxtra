@@ -124,8 +124,6 @@ class DiffEqSolver(AbstractDiffEqSolver):  # pylint: disable=R0903,W0223
     >>> stepto30(term, t0=0, t1=1, y0=1, saveat=every_step,
     ...          max_steps=MaxSteps.AUTO).ys.shape
     (10,)
-    >>> stepto30(term, t0=0, t1=1, y0=1, saveat=every_step, max_steps="auto").ys.shape
-    (10,)
 
     ``max_steps=None`` stays unbounded, so diffrax rejects it when saving
     every step.

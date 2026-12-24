@@ -28,6 +28,7 @@ description:
   `n_steps` fixed steps of size `dt`, with `t0` and `dt` allowed to be traced.
 - **`ScanAdjoint()`** — a `diffrax.AbstractAdjoint` that runs a fixed-step solve
   as a `jax.lax.scan`, so reverse and forward mode work together.
+- **`MaxSteps.AUTO`** — the named spelling of `max_steps="auto"`.
 
 `DiffEqSolver` and `VectorizedDenseInterpolation` each come as an
 `Abstract*`/`@final` pair of `equinox.Module`s with a `plum`-dispatched `from_`
@@ -188,8 +189,9 @@ means "use the field".
 The `max_steps` field defaults to `"auto"`, which is resolved at solve time.
 With a `diffrax.StepTo` controller it is `len(ts) - 1`, the exact number of
 steps on the grid. With any other controller it is diffrax's default, 4096. An
-integer or `None`, on the field or in the call, is used as is. `MaxSteps.AUTO`
-is a `StrEnum` member equal to `"auto"`, so either spelling works anywhere.
+integer or `None`, on the field or in the call, is used as is.
+`from diffraxtra import MaxSteps` gives `MaxSteps.AUTO`, a `StrEnum` member
+equal to `"auto"`, so either spelling works.
 
 ```python
 assert DiffEqSolver(dfx.Dopri5()).max_steps == "auto"

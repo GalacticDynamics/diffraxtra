@@ -13,12 +13,12 @@ __all__ = [
 ]
 
 from dataclasses import KW_ONLY
-from typing import Any, Literal, final
+from typing import Any, final
 
 import diffrax as dfx
 import equinox as eqx
 
-from .diffeq_abc import AbstractDiffEqSolver, default_max_steps, params
+from .diffeq_abc import AbstractDiffEqSolver, MaxStepsLike, default_max_steps, params
 
 default_stepsize_controller = params["stepsize_controller"].default
 default_adjoint = params["adjoint"].default
@@ -117,9 +117,13 @@ class DiffEqSolver(AbstractDiffEqSolver):  # pylint: disable=R0903,W0223
     >>> stepto30(term, t0=0, t1=1, y0=1, saveat=every_step).ys.shape
     (30,)
 
-    Passing ``max_steps="auto"`` to the call asks for the grid's step count
-    even when the solver holds an integer.
+    Passing ``max_steps=MaxSteps.AUTO`` (or ``"auto"``) to the call asks for
+    the grid's step count even when the solver holds an integer.
 
+    >>> from diffraxtra import MaxSteps
+    >>> stepto30(term, t0=0, t1=1, y0=1, saveat=every_step,
+    ...          max_steps=MaxSteps.AUTO).ys.shape
+    (10,)
     >>> stepto30(term, t0=0, t1=1, y0=1, saveat=every_step, max_steps="auto").ys.shape
     (10,)
 
@@ -161,8 +165,9 @@ class DiffEqSolver(AbstractDiffEqSolver):  # pylint: disable=R0903,W0223
     event: dfx.Event | None = None
 
     #: The maximum number of steps to take before quitting.
-    #: The default, ``"auto"``, means ``len(ts) - 1`` with a `diffrax.StepTo`
-    #: controller, and `diffrax.diffeqsolve`'s default otherwise.
+    #: The default, ``"auto"`` (the same as `MaxSteps.AUTO`), means
+    #: ``len(ts) - 1`` with a `diffrax.StepTo` controller, and
+    #: `diffrax.diffeqsolve`'s default otherwise.
     #: Some `diffrax.SaveAt` options can be incompatible with `max_steps=None`,
     #: so you can override the `max_steps` argument when calling `DiffEqSolver`
-    max_steps: int | None | Literal["auto"] = eqx.field(default="auto", static=True)
+    max_steps: MaxStepsLike = eqx.field(default="auto", static=True)

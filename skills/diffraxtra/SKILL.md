@@ -188,10 +188,14 @@ means "use the field".
 The `max_steps` field defaults to `"auto"`, which is resolved at solve time.
 With a `diffrax.StepTo` controller it is `len(ts) - 1`, the exact number of
 steps on the grid. With any other controller it is diffrax's default, 4096. An
-integer or `None`, on the field or in the call, is used as is.
+integer or `None`, on the field or in the call, is used as is. `MaxSteps.AUTO`
+is a `StrEnum` member equal to `"auto"`, so either spelling works anywhere.
 
 ```python
+from diffraxtra import MaxSteps
+
 assert DiffEqSolver(dfx.Dopri5()).max_steps == "auto"
+assert DiffEqSolver(dfx.Dopri5()).max_steps == MaxSteps.AUTO
 assert DiffEqSolver(dfx.Dopri5()).event is None
 
 solver(term, t0=0.0, t1=3.0, dt0=0.1, y0=1.0, saveat=t1_only)  # use the field

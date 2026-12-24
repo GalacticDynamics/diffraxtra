@@ -3,6 +3,7 @@
 __all__ = [
     "AbstractDiffEqSolver",
     "DiffEqSolver",
+    "MaxSteps",
     "AbstractVectorizedDenseInterpolation",
     "VectorizedDenseInterpolation",
     "fixed_steps",
@@ -14,6 +15,7 @@ from ._src import (
     AbstractDiffEqSolver,
     AbstractVectorizedDenseInterpolation,
     DiffEqSolver,
+    MaxSteps,
     ScanAdjoint,
     VectorizedDenseInterpolation,
     fixed_steps,

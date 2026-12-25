@@ -6,10 +6,12 @@ This module is private. See `diffraxtra` for the public API.
 
 __all__ = [
     "AbstractDiffEqSolver",  # exported to Public API
+    "MaxSteps",  # exported to Public API
     "params",
     "default_max_steps",
 ]
 
+import enum
 import functools as ft
 import inspect
 from collections.abc import Mapping
@@ -43,6 +45,51 @@ default_progress_meter = params["progress_meter"].default
 default_event = params["event"].default
 default_throw = params["throw"].default
 default_max_steps = params["max_steps"].default
+
+
+class MaxSteps(enum.StrEnum):
+    """Named values for ``max_steps``.
+
+    ``MaxSteps.AUTO`` equals the string ``"auto"``, so the two can be used
+    interchangeably. At solve time it becomes ``len(ts) - 1`` with a
+    `diffrax.StepTo` controller, and `diffrax.diffeqsolve`'s default otherwise.
+
+    Examples
+    --------
+    >>> import diffrax as dfx
+    >>> import jax
+    >>> import jax.numpy as jnp
+    >>> from diffraxtra import DiffEqSolver, MaxSteps
+
+    >>> MaxSteps.AUTO == "auto"
+    True
+
+    With a `diffrax.StepTo` grid of 11 points the solve takes 10 steps. Saving
+    every step shows the bound, because diffrax pads the saved steps out to
+    ``max_steps``.
+
+    >>> term = dfx.ODETerm(lambda t, y, args: -y)
+    >>> stepto = dfx.StepTo(jnp.linspace(0, 1, 11))
+    >>> solver = DiffEqSolver(dfx.Euler(), stepsize_controller=stepto,
+    ...                       max_steps=MaxSteps.AUTO)
+    >>> solver(term, t0=0, t1=1, y0=1, saveat=dfx.SaveAt(steps=True)).ys.shape
+    (10,)
+
+    Solvers built with either spelling have the same tree structure, so they
+    share a `jax.jit` cache entry.
+
+    >>> a = DiffEqSolver(dfx.Euler(), max_steps="auto")
+    >>> b = DiffEqSolver(dfx.Euler(), max_steps=MaxSteps.AUTO)
+    >>> jax.tree.structure(a) == jax.tree.structure(b)
+    True
+
+    """
+
+    AUTO = "auto"
+
+
+#: What ``max_steps`` accepts.
+MaxStepsLike: TypeAlias = int | None | MaxSteps | Literal["auto"]
 
 
 class AbstractDiffEqSolver(eqx.Module):
@@ -81,11 +128,12 @@ class AbstractDiffEqSolver(eqx.Module):
     event: eqx.AbstractVar[dfx.Event | None]
 
     #: The maximum number of steps to take before quitting.
-    #: ``"auto"`` means ``len(ts) - 1`` with a `diffrax.StepTo` controller, and
-    #: `diffrax.diffeqsolve`'s default otherwise.
+    #: `MaxSteps.AUTO` (or ``"auto"``) means ``len(ts) - 1`` with a
+    #: `diffrax.StepTo` controller, and `diffrax.diffeqsolve`'s default
+    #: otherwise.
     #: Some `diffrax.SaveAt` options can be incompatible with `max_steps=None`,
     #: so you can override the `max_steps` argument when calling `DiffEqSolver`
-    max_steps: eqx.AbstractVar[int | None | Literal["auto"]]
+    max_steps: eqx.AbstractVar[MaxStepsLike]
 
     # -------------------------------------------
 
@@ -105,7 +153,7 @@ class AbstractDiffEqSolver(eqx.Module):
         # Diffrax options
         saveat: dfx.SaveAt = default_saveat,
         event: dfx.Event | None | _MISSING_TYPE = MISSING,
-        max_steps: int | None | Literal["auto"] | _MISSING_TYPE = MISSING,
+        max_steps: MaxStepsLike | _MISSING_TYPE = MISSING,
         throw: bool = default_throw,
         progress_meter: dfx.AbstractProgressMeter[Any] = default_progress_meter,
         solver_state: PyTree[ArrayLike] | None = None,
@@ -129,9 +177,9 @@ class AbstractDiffEqSolver(eqx.Module):
             adjoint: how to differentiate diffeqsolve.
             event: an event at which to terminate the solve early.
             max_steps: the maximum number of steps to take before quitting.
-                Omit it to use the field. ``"auto"`` means ``len(ts) - 1``
-                with a `diffrax.StepTo` controller, and diffrax's default
-                otherwise.
+                Omit it to use the field. `MaxSteps.AUTO` (or ``"auto"``)
+                means ``len(ts) - 1`` with a `diffrax.StepTo` controller, and
+                diffrax's default otherwise.
             throw: whether to raise an exception if the integration fails.
             progress_meter: a progress meter.
             solver_state: some initial state for the solver.
@@ -147,7 +195,7 @@ class AbstractDiffEqSolver(eqx.Module):
         # A `StepTo` grid takes exactly `len(ts) - 1` steps. An exact bound
         # matters because `RecursiveCheckpointAdjoint` sizes its checkpoints
         # from it. `len(ts)` is a shape, so it is static even under `jit`.
-        if max_steps == "auto":
+        if max_steps == MaxSteps.AUTO:
             max_steps = (
                 len(self.stepsize_controller.ts) - 1
                 if isinstance(self.stepsize_controller, dfx.StepTo)

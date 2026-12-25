@@ -36,8 +36,9 @@ description:
 `Abstract*`/`@final` pair of `equinox.Module`s with a `plum`-dispatched `from_`
 constructor. `ScanAdjoint` is a plain `diffrax.AbstractAdjoint`.
 
-Checked against diffraxtra 1.8.0, diffrax 0.7.2, equinox 0.13.8, plum-dispatch
-2.9.0, jax 0.10.2, jaxmore 0.7.0, Python >=3.11. The supported floor is `diffrax>=0.7.1`.
+Checked against diffraxtra 1.8.1 plus `loop_strategy`, diffrax 0.7.2, equinox
+0.13.8, plum-dispatch 2.9.0, jax 0.10.2, jaxmore 0.7.0, Python >=3.11. The
+supported floor is `diffrax>=0.7.1`.
 
 ## Quick start
 
@@ -476,8 +477,8 @@ compile-time constant everywhere it is used.
 | `vmap got inconsistent sizes for array axes to be mapped`                     | A hand-passed `batch_shape` whose ndim doesn't match the solve's. Let it be inferred.                                                                                                       |
 | `batch_shape == ()` on a solve you thought was batched                        | It is read from `t0_if_trivial`, so it reflects `vmap`ping the _solve_. A vector `y0` is not a batch.                                                                                       |
 | `ValueError: max_steps=None is incompatible with saving at steps=True`        | Pass a concrete `max_steps` for that call. The field is per-solver; the override is per-call.                                                                                               |
-| `ValueError: loop_strategy=... needs the batch declared`               | A per-element strategy or batched `t0`/`t1` without `y0_core_ndim`. Pass it: the number of trailing dims of `y0` per element.                          |
-| `ValueError: loop_strategy=NoLoop solves the batch as one system`      | Batched `t0`/`t1` with `NoLoop`. Use `VMap`, `Vectorize`, `Scan`, or `Determine`.                                                                      |
+| `ValueError: loop_strategy=... needs the batch declared`                      | A per-element strategy or batched `t0`/`t1` without `y0_core_ndim`. Pass it: the number of trailing dims of `y0` per element.                                                               |
+| `ValueError: loop_strategy=NoLoop solves the batch as one system`             | Batched `t0`/`t1` with `NoLoop`. Use `VMap`, `Vectorize`, `Scan`, or `Determine`.                                                                                                           |
 | `TypeError: unsupported operand type(s) for -`                                | `evaluate(t0, t1)` on a PyTree `y0`. Evaluate twice and combine yourself.                                                                                                                   |
 | `NotImplementedError: serialization of host_callbacks is not yet implemented` | `jax.export` of a `ScanAdjoint` solve, or of a diffrax `throw=True` solve: raising an error uses a host callback. Set `EQX_ON_ERROR=nan` in the environment; a failed check then gives NaN. |
 | Recompiling on every call                                                     | A new `max_steps` each time (static), or a fresh solver/controller object each time. Build the `DiffEqSolver` once.                                                                         |

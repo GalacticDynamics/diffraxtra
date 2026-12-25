@@ -5,6 +5,7 @@
 __all__ = [
     "AbstractDiffEqSolver",
     "DiffEqSolver",
+    "MaxSteps",
     "AbstractVectorizedDenseInterpolation",
     "VectorizedDenseInterpolation",
     "fixed_steps",
@@ -12,7 +13,7 @@ __all__ = [
 ]
 
 from .diffeq import DiffEqSolver
-from .diffeq_abc import AbstractDiffEqSolver
+from .diffeq_abc import AbstractDiffEqSolver, MaxSteps
 from .interp import (
     AbstractVectorizedDenseInterpolation,
     VectorizedDenseInterpolation,

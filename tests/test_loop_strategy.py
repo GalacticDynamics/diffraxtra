@@ -333,9 +333,10 @@ def test_one_element_state_is_shared(strategy):
     """A state whose shape doesn't start with the batch goes whole to each element."""
     solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
     y0 = jnp.ones((4, 5, 3))  # batch (4, 5); a one-element state has leaf (3,)
-    # first_step False makes the solver use this f0 instead of recomputing it.
-    first_step, f0 = solver.solver.init(term, 0.0, 0.1, y0[0, 0], None)
-    state = (~first_step, 2 * f0)
+    # Dopri5's state is (first_step, f0), and init leaves f0 zero. Give twice
+    # the vector field, and clear first_step so that the solve uses it.
+    first_step, _ = solver.solver.init(term, 0.0, 0.1, y0[0, 0], None)
+    state = (~first_step, 2 * term.vf(0.0, y0[0, 0], None))
     soln = solver(
         term,
         t0=0.0,
@@ -359,6 +360,8 @@ def test_one_element_state_is_shared(strategy):
         solver_state=state,
     ).ys
     assert jnp.allclose(soln.ys, want, rtol=1e-12, atol=0)
+    plain = solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=1)
+    assert not jnp.allclose(soln.ys, plain.ys, rtol=1e-12, atol=0)
 
 
 def test_state_partly_like_batch_raises():
@@ -386,20 +389,13 @@ def test_given_state_is_used(strategy):
     """A non-default solver state reaches each solve, as in `diffeqsolve`."""
     solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
     y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
-    # Dopri5's state is (first_step, f0). Scale f0, and clear first_step so
-    # that the solve uses it instead of evaluating f0 again.
-    first_step, f0 = solver.solver.init(term, 0.0, 0.1, y0, None)
-    state = (~first_step, 2 * f0)
-    got = solver(
-        term,
-        t0=0.0,
-        t1=1.0,
-        dt0=0.1,
-        y0=y0,
-        saveat=saveat,
-        solver_state=state,
-        y0_core_ndim=1,
-    ).ys
+    # Dopri5's state is (first_step, f0), and init leaves f0 zero. Give each
+    # element twice its own vector field, so that a wrong split shows, and
+    # clear first_step so that the solve uses it.
+    first_step, _ = solver.solver.init(term, 0.0, 0.1, y0, None)
+    state = (~first_step, 2 * term.vf(0.0, y0, None))
+    kw = {"t0": 0.0, "t1": 1.0, "dt0": 0.1, "y0": y0, "saveat": saveat}
+    got = solver(term, **kw, solver_state=state, y0_core_ndim=1).ys
 
     def ref(y0, state):
         return dfx.diffeqsolve(
@@ -420,29 +416,56 @@ def test_given_state_is_used(strategy):
         want = jnp.stack([ref(y0[i], (state[0], state[1][i])) for i in range(4)])
     assert jnp.allclose(got, want, rtol=1e-12, atol=0)
     # The state changes the answer by more than the tolerance above.
-    assert not jnp.allclose(got, loop_of_single_solves(y0), rtol=1e-12, atol=0)
+    plain = solver(term, **kw, y0_core_ndim=1).ys
+    assert not jnp.allclose(got, plain, rtol=1e-12, atol=0)
 
 
 @all_strategies
 def test_continue_from_saved_state(strategy):
     """A solve continues from its own saved state under every strategy."""
-    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    # A PID controller with p and d terms reads its saved error history, so
+    # the saved state changes the second solve.
+    pid_pd = dfx.PIDController(rtol=1e-8, atol=1e-8, pcoeff=0.4, icoeff=0.3, dcoeff=0.1)
+    solver = DiffEqSolver(
+        dfx.Dopri5(), stepsize_controller=pid_pd, loop_strategy=strategy
+    )
     y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
     save = dfx.SaveAt(t1=True, solver_state=True, controller_state=True, made_jump=True)
     first = solver(term, t0=0.0, t1=0.5, dt0=0.1, y0=y0, saveat=save, y0_core_ndim=1)
-    second = solver(
-        term,
-        t0=0.5,
-        t1=1.0,
-        dt0=0.1,
-        y0=first.ys[:, -1],
-        saveat=dfx.SaveAt(t1=True),
-        solver_state=first.solver_state,
-        controller_state=first.controller_state,
-        made_jump=first.made_jump,
-        y0_core_ndim=1,
-    )
-    assert jnp.allclose(second.ys[:, -1], y0 * jnp.exp(-1.0), rtol=1e-7, atol=0)
+    saved = {
+        "solver_state": first.solver_state,
+        "controller_state": first.controller_state,
+        "made_jump": first.made_jump,
+    }
+    kw = {"t0": 0.5, "t1": 1.0, "dt0": 0.1, "saveat": dfx.SaveAt(t1=True)}
+    got = solver(term, y0=first.ys[:, -1], **kw, **saved, y0_core_ndim=1).ys
+    assert jnp.allclose(got[:, -1], y0 * jnp.exp(-1.0), rtol=1e-7, atol=0)
+
+    def ref(y, state):
+        return dfx.diffeqsolve(
+            term,
+            dfx.Dopri5(),
+            0.5,
+            1.0,
+            0.1,
+            y,
+            saveat=kw["saveat"],
+            stepsize_controller=pid_pd,
+            **state,
+        ).ys
+
+    if strategy is lstrat.NoLoop:
+        want = jnp.moveaxis(ref(first.ys[:, -1], saved), 0, 1)
+    else:
+        want = jnp.stack(
+            [
+                ref(first.ys[i, -1], jax.tree.map(lambda x, i=i: x[i], saved))
+                for i in range(4)
+            ]
+        )
+    assert jnp.allclose(got, want, rtol=1e-12, atol=0)
+    plain = solver(term, y0=first.ys[:, -1], **kw, y0_core_ndim=1).ys
+    assert not jnp.allclose(got, plain, rtol=1e-12, atol=0)
 
 
 @per_element

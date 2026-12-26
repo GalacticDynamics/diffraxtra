@@ -217,6 +217,22 @@ def test_determine_batched_times_per_element():
     assert jnp.allclose(soln.ys, want, rtol=1e-12, atol=0)
 
 
+@pytest.mark.parametrize("strategy", [lstrat.VMap, lstrat.Vectorize, lstrat.Scan])
+def test_per_element_batched_times(strategy):
+    """``t0`` and ``t1`` batched with different shapes broadcast into the batch."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    t0 = jnp.array([[0.0], [0.1]])  # (2, 1)
+    t1 = jnp.array([1.0, 1.5, 2.0])  # (3,)
+    y0 = jnp.ones(3)
+    save = dfx.SaveAt(t0=True, t1=True)
+    soln = solver(term, t0=t0, t1=t1, dt0=0.1, y0=y0, saveat=save, y0_core_ndim=1)
+    assert soln.ys.shape == (2, 3, 2, 3)
+    assert soln.ts.shape == (2, 3, 2)
+    assert soln.t0.shape == soln.t1.shape == (2, 3)
+    want = y0 * jnp.exp(-(t1 - t0))[..., None]
+    assert jnp.allclose(soln.ys[:, :, -1], want, rtol=1e-6, atol=0)
+
+
 def test_determine_scalar_times_is_noloop():
     """With scalar times `Determine` is one solve, which couples the elements."""
     together = first_element(lstrat.NoLoop, calm_and_stiff)
@@ -271,9 +287,30 @@ def test_per_element_event(strategy):
     assert jnp.allclose(soln.ts[:, 0], jnp.log(2 * y0[:, 0]), rtol=1e-6, atol=0)
 
 
-@per_element
-def test_per_element_save_steps(strategy):
-    """Saving every step keeps a step grid per element."""
+@all_strategies
+def test_event_shapes(strategy):
+    """An event gives the same output shapes under every strategy."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    event = dfx.Event(lambda t, y, args, **kwargs: jnp.min(y[..., 0]) - 0.5)  # noqa: ARG005
+    soln = solver(
+        term,
+        t0=0.0,
+        t1=3.0,
+        dt0=0.1,
+        y0=jnp.array([[1.0, 0.0], [2.0, 0.0]]),
+        event=event,
+        saveat=dfx.SaveAt(t1=True),
+        y0_core_ndim=1,
+    )
+    assert soln.ts.shape == (2, 1)
+    assert soln.ys.shape == (2, 1, 2)
+    assert soln.event_mask.shape == (2,)
+    assert soln.event_mask.all()
+
+
+@all_strategies
+def test_save_steps(strategy):
+    """Saving every step gives a step grid per element under every strategy."""
     solver = DiffEqSolver(
         dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy, max_steps=64
     )

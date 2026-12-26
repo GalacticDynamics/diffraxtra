@@ -176,8 +176,9 @@ for strategy in (lstrat.NoLoop, lstrat.VMap, lstrat.Scan):
     assert dense.shape == (4, 2, 3)  # (*batch, *t, *core)
 ```
 
-`ts`, `t0`, `t1`, `result` and `stats` always have the batch in front too. Under
-`NoLoop` they are the one solve's values, the same for every element.
+`ts`, `t0`, `t1`, `result`, `stats` and `event_mask` always have the batch in
+front too. Under `NoLoop` they are the one solve's values, the same for every
+element.
 
 Things to know:
 
@@ -203,8 +204,9 @@ Things to know:
   one element. The vector field, an `Event`'s condition and a
   `SubSaveAt(fn=...)` get `y` with the batch dims in front, so an event must
   reduce to a scalar and `fn` must keep the batch dims leading in its output.
-  Saved solver and controller state, `made_jump` and `event_mask` are those of
-  the one solve, not per element.
+  Saved solver and controller state and `made_jump` are those of the one solve,
+  not per element, so that you can continue it. `event_mask` is broadcast to the
+  batch shape, like `result`.
 
 ## Three ways to get a vectorized interpolation
 

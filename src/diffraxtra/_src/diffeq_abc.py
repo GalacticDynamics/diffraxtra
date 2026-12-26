@@ -179,8 +179,10 @@ class AbstractDiffEqSolver(eqx.Module):
 
         Args:
             terms : the terms of the differential equation.
-            t0: the start of the region of integration.
-            t1: the end of the region of integration.
+            t0: the start of the region of integration. With
+                ``y0_core_ndim`` it may be batched.
+            t1: the end of the region of integration. With ``y0_core_ndim``
+                it may be batched.
             dt0: the step size to use for the first step.
             y0: the initial value. This can be any PyTree of JAX arrays.
             args: any additional arguments to pass to the vector field.
@@ -195,7 +197,12 @@ class AbstractDiffEqSolver(eqx.Module):
             progress_meter: a progress meter.
             solver_state: some initial state for the solver.
             controller_state: some initial state for the step size controller.
-            made_jump: whether a jump has just been made at t0.
+            made_jump: whether a jump has just been made at t0. Solved per
+                element, a ``solver_state``, ``controller_state`` or
+                ``made_jump`` leaf whose shape starts with the batch shape is
+                split between the elements, one that doesn't start with the
+                batch's first dim is passed whole to each, and any other
+                raises.
 
             vectorize_interpolation: whether to vectorize the interpolation
                 using `VectorizedDenseInterpolation`. A solve with

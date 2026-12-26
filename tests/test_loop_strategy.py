@@ -391,6 +391,48 @@ def test_state_partly_like_batch_raises():
 
 
 @all_strategies
+def test_given_state_is_used(strategy):
+    """A non-default solver state reaches each solve, as in `diffeqsolve`."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
+    # Dopri5's state is (first_step, f0). Scale f0, and clear first_step so
+    # that the solve uses it instead of evaluating f0 again.
+    first_step, f0 = solver.solver.init(term, 0.0, 0.1, y0, None)
+    state = (~first_step, 2 * f0)
+    got = solver(
+        term,
+        t0=0.0,
+        t1=1.0,
+        dt0=0.1,
+        y0=y0,
+        saveat=saveat,
+        solver_state=state,
+        y0_core_ndim=1,
+    ).ys
+
+    def ref(y0, state):
+        return dfx.diffeqsolve(
+            term,
+            dfx.Dopri5(),
+            0.0,
+            1.0,
+            0.1,
+            y0,
+            saveat=saveat,
+            stepsize_controller=pid,
+            solver_state=state,
+        ).ys
+
+    if strategy is lstrat.NoLoop:
+        want = jnp.moveaxis(ref(y0, state), 0, 1)
+    else:
+        want = jnp.stack([ref(y0[i], (state[0], state[1][i])) for i in range(4)])
+    assert jnp.allclose(got, want, rtol=1e-12, atol=0)
+    # The state changes the answer by more than the tolerance above.
+    assert not jnp.allclose(got, loop_of_single_solves(y0), rtol=1e-12, atol=0)
+
+
+@all_strategies
 def test_continue_from_saved_state(strategy):
     """A solve continues from its own saved state under every strategy."""
     solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)

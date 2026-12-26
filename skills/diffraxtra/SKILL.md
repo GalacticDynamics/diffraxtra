@@ -208,8 +208,7 @@ Things to know:
   `SubSaveAt(fn=...)` get `y` with the batch dims in front, so an event must
   reduce to a scalar and `fn` must keep the batch dims leading in its output.
   Saved solver and controller state and `made_jump` are those of the one solve,
-  not per element, so that you can continue it. `event_mask` is broadcast to the
-  batch shape, like `result`.
+  not per element, so that you can continue it.
 
 ## Three ways to get a vectorized interpolation
 

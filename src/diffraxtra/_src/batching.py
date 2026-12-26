@@ -117,17 +117,19 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
         # Move the batch in front of the save times, in ys and in dense output,
         # and give each element the (shared) times, result, stats and event
         # mask. The saved state stays the one solve's, to continue it.
+        t0, t1, result, event_mask, stats = jax.tree.map(
+            lambda x: jnp.broadcast_to(x, batch),
+            (soln.t0, soln.t1, soln.result, soln.event_mask, soln.stats),
+        )
         return dataclasses.replace(
             soln,
-            t0=jnp.broadcast_to(soln.t0, batch),
-            t1=jnp.broadcast_to(soln.t1, batch),
+            t0=t0,
+            t1=t1,
             ts=jax.tree.map(lambda t: jnp.broadcast_to(t, batch + t.shape), soln.ts),
             ys=jax.tree.map(lambda y: jnp.moveaxis(y, 0, len(batch)), soln.ys),
-            result=jax.tree.map(lambda x: jnp.broadcast_to(x, batch), soln.result),
-            event_mask=jax.tree.map(
-                lambda x: jnp.broadcast_to(x, batch), soln.event_mask
-            ),
-            stats=jax.tree.map(lambda x: jnp.broadcast_to(x, batch), soln.stats),
+            result=result,
+            event_mask=event_mask,
+            stats=stats,
             # diffrax types this field as its own DenseInterpolation.
             interpolation=None  # type: ignore[arg-type]
             if soln.interpolation is None

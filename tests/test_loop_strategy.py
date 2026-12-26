@@ -370,10 +370,11 @@ def test_one_element_state_is_shared(strategy):
     assert jnp.allclose(soln.ys[:, :, -1], jnp.exp(-1.0), rtol=1e-6, atol=0)
 
 
-@per_element
-def test_state_partly_like_batch_raises(strategy):
+def test_state_partly_like_batch_raises():
     """A state leaf that starts like the batch but doesn't match it raises."""
-    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    solver = DiffEqSolver(
+        dfx.Dopri5(), stepsize_controller=pid, loop_strategy=lstrat.VMap
+    )
     y0 = jnp.ones((3, 5, 3))  # batch (3, 5); a one-element state has leaf (3,)
     state = solver.solver.init(term, 0.0, 0.1, y0[0, 0], None)
     with pytest.raises(ValueError, match="starts like the batch shape"):

@@ -205,6 +205,9 @@ Things to know:
   dim. A leaf that starts like the batch but doesn't match it raises a
   `ValueError`. A state made for one element whose shape happens to start with
   the batch shape is split by mistake; make it for the whole batch instead.
+  Under `VMap` and `Vectorize` a split `made_jump` that is true for any element
+  makes every element re-evaluate its first stage; this changes the answer only
+  if a given `f0` is wrong.
 - **`NoLoop` couples the elements.** A stiff element shrinks the steps of all of
   them, so an element's error and cost depend on its batch-mates. Use a
   per-element strategy when that matters; `NoLoop` can be cheaper per element

@@ -180,7 +180,7 @@ calm_and_stiff = jnp.array([[1.0, 2.0, 3.0], [1e3, 2e3, 3e3]])
 
 
 def first_element(strategy, y0):
-    """Element 0's saved states, solved with ``strategy``."""
+    """Element 0's saved values, solved with ``strategy``."""
     solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
     return solver(
         stiff, t0=0.0, t1=1.0, dt0=0.01, y0=y0, saveat=saveat, y0_core_ndim=1
@@ -439,8 +439,9 @@ def test_continue_from_saved_state(strategy):
     """A solve continues from its own saved state under every strategy."""
     # A PID controller with p and d terms reads its saved error history, so
     # the saved controller state changes the second solve. The saved solver
-    # state and made_jump equal what a fresh solve makes, so this test can't
-    # see them; the given-state and made_jump tests cover those.
+    # state and made_jump give the same first step as a fresh state, so
+    # dropping them would pass here; the given-state and made_jump tests
+    # cover that.
     pid_pd = dfx.PIDController(rtol=1e-8, atol=1e-8, pcoeff=0.4, icoeff=0.3, dcoeff=0.1)
     solver = DiffEqSolver(
         dfx.Dopri5(), stepsize_controller=pid_pd, loop_strategy=strategy

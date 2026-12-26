@@ -180,9 +180,10 @@ class AbstractDiffEqSolver(eqx.Module):
         Args:
             terms : the terms of the differential equation.
             t0: the start of the region of integration. With
-                ``y0_core_ndim`` it may be batched.
-            t1: the end of the region of integration. With ``y0_core_ndim``
-                it may be batched.
+                ``y0_core_ndim`` and a per-element ``loop_strategy`` (or
+                ``Determine``) it may be batched.
+            t1: the end of the region of integration. Batched as ``t0`` may
+                be.
             dt0: the step size to use for the first step.
             y0: the initial value. This can be any PyTree of JAX arrays.
             args: any additional arguments to pass to the vector field.

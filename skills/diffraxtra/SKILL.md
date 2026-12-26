@@ -187,7 +187,10 @@ Things to know:
 - **Without `y0_core_ndim`, under `NoLoop` (or `Determine` with scalar times),
   nothing changes**: the call is `diffrax.diffeqsolve`, time-first, and
   `vectorize_interpolation` works as before. A declared batch always gets a
-  `VectorizedDenseInterpolation`.
+  `VectorizedDenseInterpolation`. Its `evaluate` and `derivative` are
+  batch-first under every strategy, but its own `t0`, `t1`, `ts` and
+  `batch_shape` are those of the solve: scalar-time under `NoLoop`, per element
+  otherwise.
 - **Only `t0`, `t1`, `y0` and the state are mapped.** `args`, `dt0`, `saveat`,
   `event` and `max_steps` are shared by every element. A `solver_state`,
   `controller_state` or `made_jump` leaf is split between the elements when its

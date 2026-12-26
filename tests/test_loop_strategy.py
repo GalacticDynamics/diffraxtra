@@ -134,7 +134,7 @@ def test_per_leaf_core_ndim(strategy):
 # ==========================================================
 # Per-element strategies
 
-# `Vectorize` runs as `VMap` does; one test checks that it stays that way.
+# `Vectorize` runs as `VMap` does; the tests that name it check that it stays so.
 per_element = pytest.mark.parametrize("strategy", [lstrat.VMap, lstrat.Scan])
 pid = dfx.PIDController(rtol=1e-8, atol=1e-8)
 
@@ -168,6 +168,7 @@ def test_per_element_layout_and_values(strategy):
     assert soln.ys.shape == (4, 5, 3)
     assert soln.ts.shape == (4, 5)
     assert soln.t0.shape == soln.t1.shape == (4,)
+    assert (soln.result == dfx.RESULTS.successful).shape == (4,)
     for leaf in jax.tree.leaves(soln.stats):
         assert leaf.shape == (4,)
     assert jnp.allclose(soln.ys, loop_of_single_solves(y0), rtol=1e-12, atol=0)
@@ -388,9 +389,31 @@ def test_state_partly_like_batch_raises(strategy):
         )
 
 
+@all_strategies
+def test_continue_from_saved_state(strategy):
+    """A solve continues from its own saved state under every strategy."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
+    save = dfx.SaveAt(t1=True, solver_state=True, controller_state=True, made_jump=True)
+    first = solver(term, t0=0.0, t1=0.5, dt0=0.1, y0=y0, saveat=save, y0_core_ndim=1)
+    second = solver(
+        term,
+        t0=0.5,
+        t1=1.0,
+        dt0=0.1,
+        y0=first.ys[:, -1],
+        saveat=dfx.SaveAt(t1=True),
+        solver_state=first.solver_state,
+        controller_state=first.controller_state,
+        made_jump=first.made_jump,
+        y0_core_ndim=1,
+    )
+    assert jnp.allclose(second.ys[:, -1], y0 * jnp.exp(-1.0), rtol=1e-7, atol=0)
+
+
 @per_element
 def test_failed_element_keeps_its_own_times(strategy):
-    """With ``throw=False`` a failed element keeps its own save times."""
+    """With ``throw=False`` one failed element leaves the others' save times."""
     stiff_first = dfx.ODETerm(
         lambda _t, y, _a: -jnp.where(y[..., 1:] > 0.5, 1e4, 1.0) * y
     )

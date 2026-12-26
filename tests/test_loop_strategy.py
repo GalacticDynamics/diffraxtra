@@ -333,7 +333,9 @@ def test_one_element_state_is_shared(strategy):
     """A state whose shape doesn't start with the batch goes whole to each element."""
     solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
     y0 = jnp.ones((4, 5, 3))  # batch (4, 5); a one-element state has leaf (3,)
-    state = solver.solver.init(term, 0.0, 0.1, y0[0, 0], None)
+    # first_step False makes the solver use this f0 instead of recomputing it.
+    first_step, f0 = solver.solver.init(term, 0.0, 0.1, y0[0, 0], None)
+    state = (~first_step, 2 * f0)
     soln = solver(
         term,
         t0=0.0,
@@ -345,7 +347,18 @@ def test_one_element_state_is_shared(strategy):
         y0_core_ndim=1,
     )
     assert soln.ys.shape == (4, 5, 5, 3)
-    assert jnp.allclose(soln.ys[:, :, -1], jnp.exp(-1.0), rtol=1e-6, atol=0)
+    want = dfx.diffeqsolve(
+        term,
+        dfx.Dopri5(),
+        0.0,
+        1.0,
+        0.1,
+        y0[0, 0],
+        saveat=saveat,
+        stepsize_controller=pid,
+        solver_state=state,
+    ).ys
+    assert jnp.allclose(soln.ys, want, rtol=1e-12, atol=0)
 
 
 def test_state_partly_like_batch_raises():

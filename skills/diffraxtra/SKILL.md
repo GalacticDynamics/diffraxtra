@@ -148,12 +148,12 @@ broadcast with the shapes of `t0` and `t1`, are the batch.
 The solver's `loop_strategy` field (from `jaxmore.loop_strategies`) then says
 how the batch is solved:
 
-| `loop_strategy`     | What runs                                                                                                                   |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `NoLoop` (default)  | One solve of the whole batch, with one step-size controller (RMS error over the batch).                                     |
-| `VMap`, `Vectorize` | One solve per element under `jax.vmap`. Each element has its own steps.                                                     |
-| `Scan`              | One solve per element under `jax.lax.map`: sequential, memory of one solve.                                                 |
-| `Determine`         | Per element (jaxmore's choice: `Scan` on CPU, `Vectorize` elsewhere) only when `t0` or `t1` is batched; otherwise `NoLoop`. |
+| `loop_strategy`     | What runs                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `NoLoop` (default)  | One solve of the whole batch, with one step-size controller (one error norm over the batch).                                         |
+| `VMap`, `Vectorize` | One solve per element under `jax.vmap`. Each element has its own steps.                                                              |
+| `Scan`              | One solve per element under `jax.lax.map`: sequential, one solve in flight at a time (reverse-mode AD still stores every element's). |
+| `Determine`         | Per element (jaxmore's choice: `Scan` on CPU, `Vectorize` elsewhere) only when `t0` or `t1` is batched; otherwise `NoLoop`.          |
 
 With `y0_core_ndim`, every strategy returns the same layout:
 
@@ -186,10 +186,10 @@ Things to know:
   `dataclasses.replace(solver, loop_strategy=lstrat.Scan)`.
 - **Without `y0_core_ndim`, under `NoLoop` (or `Determine` with scalar times),
   nothing changes**: the call is `diffrax.diffeqsolve`, time-first, and
-  `vectorize_interpolation` works as before. A declared batch always gets a
-  `VectorizedDenseInterpolation`. Its `evaluate` and `derivative` are
-  batch-first under every strategy, but its own `t0`, `t1` and `batch_shape` are
-  those of the solve: scalar-time under `NoLoop`, per element otherwise. Its
+  `vectorize_interpolation` works as before. With dense output, a declared batch
+  always gets a `VectorizedDenseInterpolation`. Its `evaluate` and `derivative`
+  are batch-first under every strategy, but its own `t0`, `t1` and `batch_shape`
+  are those of the solve: scalar-time under `NoLoop`, per element otherwise. Its
   `ts` is flattened over that batch.
 - **Only `t0`, `t1`, `y0` and the state are mapped.** `args`, `dt0`, `saveat`,
   `event` and `max_steps` are shared by every element. A `solver_state`,

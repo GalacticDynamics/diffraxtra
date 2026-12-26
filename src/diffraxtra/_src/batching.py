@@ -62,8 +62,9 @@ def state_core_ndim(x: Any, batch: tuple[int, ...], /) -> int:
         msg = (
             f"a solver_state, controller_state or made_jump leaf of shape {shape} "
             f"starts like the batch shape {batch} but doesn't match it, so it "
-            "can't be told apart from a per-element state. Make it for the whole "
-            "batch, for example with jnp.broadcast_to(leaf, batch + leaf.shape)."
+            "isn't clear whether it is one element's state or the whole batch's. "
+            "Make it for the whole batch, for example with "
+            "jnp.broadcast_to(leaf, batch + leaf.shape)."
         )
         raise ValueError(msg)
     return len(shape)

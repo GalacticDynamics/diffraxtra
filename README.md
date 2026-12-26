@@ -213,7 +213,7 @@ returns the solution batch-first.
 >>> y0 = jnp.ones((4, 3))  # 4 elements, each a 3-vector
 >>> soln = per_element(term, t0=0, t1=3, dt0=0.1, y0=y0, y0_core_ndim=1,
 ...                    saveat=dfx.SaveAt(ts=[0.0, 1.0, 2.0, 3.0]))
->>> soln.ys.shape  # (batch, time, element)
+>>> soln.ys.shape  # (batch, time, core)
 (4, 4, 3)
 
 ```

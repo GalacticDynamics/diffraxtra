@@ -50,7 +50,7 @@ def test_batched_times_require_core_ndim():
 
 @pytest.mark.parametrize("y0_core_ndim", [None, 1])
 def test_noloop_batched_times_raises(y0_core_ndim):
-    """One solve can't have a different start time per element, so says that first."""
+    """One solve can't start each element at its own time, so it says that first."""
     solver = DiffEqSolver(dfx.Dopri5())
     with pytest.raises(ValueError, match=r"VMap.*Scan"):
         solver(
@@ -421,10 +421,26 @@ def test_given_state_is_used(strategy):
 
 
 @all_strategies
+def test_made_jump_is_used(strategy):
+    """``made_jump=True`` reaches each solve, so a stale f0 is recomputed."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
+    # A wrong f0 that the solve would use without the jump.
+    first_step, _ = solver.solver.init(term, 0.0, 0.1, y0, None)
+    state = (~first_step, 2 * term.vf(0.0, y0, None))
+    kw = {"t0": 0.0, "t1": 1.0, "dt0": 0.1, "y0": y0, "saveat": saveat}
+    got = solver(term, **kw, solver_state=state, made_jump=True, y0_core_ndim=1).ys
+    plain = solver(term, **kw, y0_core_ndim=1).ys
+    assert jnp.allclose(got, plain, rtol=1e-12, atol=0)
+
+
+@all_strategies
 def test_continue_from_saved_state(strategy):
     """A solve continues from its own saved state under every strategy."""
     # A PID controller with p and d terms reads its saved error history, so
-    # the saved state changes the second solve.
+    # the saved controller state changes the second solve. The saved solver
+    # state and made_jump equal what a fresh solve makes, so this test can't
+    # see them; the given-state and made_jump tests cover those.
     pid_pd = dfx.PIDController(rtol=1e-8, atol=1e-8, pcoeff=0.4, icoeff=0.3, dcoeff=0.1)
     solver = DiffEqSolver(
         dfx.Dopri5(), stepsize_controller=pid_pd, loop_strategy=strategy

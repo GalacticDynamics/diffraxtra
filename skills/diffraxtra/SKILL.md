@@ -65,7 +65,9 @@ assert soln.evaluate(jnp.array([0.1, 0.2, 0.3, 0.4]).reshape(2, 2)).shape == (2,
 
 `solver(...)` forwards everything to `diffrax.diffeqsolve` — the signature is
 diffrax's, minus the three arguments the object already holds
-(`solver`/`stepsize_controller`/`adjoint`), plus `vectorize_interpolation`.
+(`solver`/`stepsize_controller`/`adjoint`), plus `vectorize_interpolation` and
+`y0_core_ndim`. With `y0_core_ndim`, the call solves a batch and `t0`/`t1` may
+be batched; see the Batches section.
 
 The examples below run in sequence and reuse `term`, `saveat`, `solver` and
 `pid` from here, except where a block re-imports for itself.

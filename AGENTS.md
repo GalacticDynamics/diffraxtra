@@ -120,10 +120,11 @@ example run by [sybil](https://sybil.readthedocs.io) from
   time to `len(ts) - 1` for a `diffrax.StepTo` controller and to the scraped
   `default_max_steps` otherwise.
 - **`__call__` is `eqx.filter_jit`-wrapped, twice.** `throw`,
-  `vectorize_interpolation` and `max_steps` are static; a structurally different
-  `solver` / `stepsize_controller` / `adjoint` retraces. Both dispatch overloads
-  need the decorator — the keyword one is jitted independently of the positional
-  one it delegates to.
+  `vectorize_interpolation`, `y0_core_ndim` and `max_steps` are static, as is
+  the `loop_strategy` field; a structurally different `solver` /
+  `stepsize_controller` / `adjoint` retraces. Both dispatch overloads need the
+  decorator — the keyword one is jitted independently of the positional one it
+  delegates to.
 - **The classes are not `strict=True`.** Equinox still enforces the
   `AbstractVar` contract, but only at **instantiation**: a subclass that forgets
   a field defines fine and then raises

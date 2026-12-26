@@ -323,7 +323,7 @@ class VectorizedDenseInterpolation(AbstractVectorizedDenseInterpolation):
 
     #: The batch shape of the interpolation without vectorization over the
     #: solver that produced this interpolation. E.g.
-    batch_shape: Shape = eqx.field(converter=tuple)
+    batch_shape: Shape = eqx.field(converter=tuple, static=True)
 
     def __init__(
         self,

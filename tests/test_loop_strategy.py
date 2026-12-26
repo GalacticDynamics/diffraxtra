@@ -588,3 +588,25 @@ def test_dense_batch_first(strategy):
     assert soln.evaluate(t[:, None]).shape == (4, 2, 1, 3)
     want = y0[:, None, :] * jnp.exp(-t)[None, :, None]
     assert jnp.allclose(got, want, rtol=1e-6, atol=0)
+
+
+@all_strategies
+def test_dense_through_jit(strategy):
+    """A dense solution returned from a plain `jax.jit` still evaluates."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    y0 = jnp.arange(1.0, 7.0).reshape(2, 3)
+
+    @jax.jit
+    def solve(y0):
+        return solver(
+            term,
+            t0=0.0,
+            t1=1.0,
+            dt0=0.1,
+            y0=y0,
+            saveat=dfx.SaveAt(t1=True, dense=True),
+            y0_core_ndim=1,
+        )
+
+    got = solve(y0).evaluate(0.5)
+    assert jnp.allclose(got, y0 * jnp.exp(-0.5), rtol=1e-6, atol=0)

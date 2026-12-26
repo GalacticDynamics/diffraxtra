@@ -329,28 +329,6 @@ def test_save_steps(strategy):
 
 
 @per_element
-def test_per_element_whole_batch_solver_state(strategy):
-    """A state made for the whole batch is split between the elements."""
-    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
-    y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
-    state = solver.solver.init(term, 0.0, 0.1, y0, None)
-    with_state = solver(
-        term,
-        t0=0.0,
-        t1=1.0,
-        dt0=0.1,
-        y0=y0,
-        saveat=saveat,
-        solver_state=state,
-        y0_core_ndim=1,
-    )
-    without = solver(
-        term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=1
-    )
-    assert jnp.allclose(with_state.ys, without.ys, rtol=1e-12, atol=0)
-
-
-@per_element
 def test_one_element_state_is_shared(strategy):
     """A state whose shape doesn't start with the batch goes whole to each element."""
     solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)

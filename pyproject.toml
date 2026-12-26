@@ -31,8 +31,9 @@
     "jax>=0.7.2",
     "jaxmore>=0.5",
     "jaxtyping>=0.3.7",
-    # Not imported here: jaxmore's `optional-dependencies` passes `validate=` to
-    # `packaging.utils.canonicalize_name`, which packaging added in 23.2.
+    # Not imported here: jaxmore's dependency `optional-dependencies` passes
+    # `validate=` to `packaging.utils.canonicalize_name`, which packaging added
+    # in 23.2.
     "packaging>=23.2",
     "plum-dispatch>=2.5.7",
     "typing_extensions>=4.12.2",

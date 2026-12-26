@@ -119,15 +119,15 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
         # Move the batch in front of the save times, in ys and in dense output,
         # and give each element the (shared) times, result, stats and event
         # mask. The saved state stays the one solve's, to continue it.
-        t0, t1, result, event_mask, stats = jax.tree.map(
-            lambda x: jnp.broadcast_to(x, batch),
-            (soln.t0, soln.t1, soln.result, soln.event_mask, soln.stats),
+        t0, t1, ts, result, event_mask, stats = jax.tree.map(
+            lambda x: jnp.broadcast_to(x, batch + jnp.shape(x)),
+            (soln.t0, soln.t1, soln.ts, soln.result, soln.event_mask, soln.stats),
         )
         return dataclasses.replace(
             soln,
             t0=t0,
             t1=t1,
-            ts=jax.tree.map(lambda t: jnp.broadcast_to(t, batch + t.shape), soln.ts),
+            ts=ts,
             ys=jax.tree.map(lambda y: jnp.moveaxis(y, 0, len(batch)), soln.ys),
             result=result,
             event_mask=event_mask,

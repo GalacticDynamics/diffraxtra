@@ -11,7 +11,13 @@ import numpy as np
 import optimistix as optx
 import pytest
 
-from diffraxtra import AbstractDiffEqSolver, DiffEqSolver, VectorizedDenseInterpolation
+from diffraxtra import (
+    AbstractDiffEqSolver,
+    DiffEqSolver,
+    ScanAdjoint,
+    VectorizedDenseInterpolation,
+    fixed_steps,
+)
 
 
 def test_subclass_without_field_still_constructs():
@@ -98,8 +104,9 @@ def test_noloop_batch_first():
     y0 = jnp.arange(12.0).reshape(4, 3)
     soln = solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=1)
     assert soln.ys.shape == (4, 5, 3)
-    assert soln.ts.shape == (5,)
-    assert soln.t0.shape == ()
+    assert soln.ts.shape == (4, 5)
+    assert soln.t0.shape == soln.t1.shape == (4,)
+    assert jnp.array_equal(soln.ts[2], ts)
     assert (soln.result == dfx.RESULTS.successful).shape == (4,)
     for leaf in jax.tree.leaves(soln.stats):
         assert leaf.shape == (4,)
@@ -159,8 +166,8 @@ def test_per_element_layout_and_values(strategy):
     y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
     soln = solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=saveat, y0_core_ndim=1)
     assert soln.ys.shape == (4, 5, 3)
-    assert soln.ts.shape == (5,)
-    assert soln.t0.shape == soln.t1.shape == ()
+    assert soln.ts.shape == (4, 5)
+    assert soln.t0.shape == soln.t1.shape == (4,)
     for leaf in jax.tree.leaves(soln.stats):
         assert leaf.shape == (4,)
     assert jnp.allclose(soln.ys, loop_of_single_solves(y0), rtol=1e-12, atol=0)
@@ -236,6 +243,7 @@ def test_empty_batch(strategy, controller):
         y0_core_ndim=1,
     )
     assert soln.ys.shape == (0, 5, 3)
+    assert soln.ts.shape == (0, 5)
     assert soln.evaluate(jnp.array([0.2, 0.7])).shape == (0, 2, 3)
 
 
@@ -308,7 +316,7 @@ def test_per_element_whole_batch_solver_state(strategy):
 def test_one_element_state_is_shared(strategy):
     """A state whose shape doesn't start with the batch goes whole to each element."""
     solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
-    y0 = jnp.ones((3, 5, 3))  # batch (3, 5); a one-element state has leaf (3,)
+    y0 = jnp.ones((4, 5, 3))  # batch (4, 5); a one-element state has leaf (3,)
     state = solver.solver.init(term, 0.0, 0.1, y0[0, 0], None)
     soln = solver(
         term,
@@ -320,13 +328,32 @@ def test_one_element_state_is_shared(strategy):
         solver_state=state,
         y0_core_ndim=1,
     )
-    assert soln.ys.shape == (3, 5, 5, 3)
+    assert soln.ys.shape == (4, 5, 5, 3)
     assert jnp.allclose(soln.ys[:, :, -1], jnp.exp(-1.0), rtol=1e-6, atol=0)
 
 
 @per_element
+def test_state_partly_like_batch_raises(strategy):
+    """A state leaf that starts like the batch but doesn't match it raises."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    y0 = jnp.ones((3, 5, 3))  # batch (3, 5); a one-element state has leaf (3,)
+    state = solver.solver.init(term, 0.0, 0.1, y0[0, 0], None)
+    with pytest.raises(ValueError, match="starts like the batch shape"):
+        solver(
+            term,
+            t0=0.0,
+            t1=1.0,
+            dt0=0.1,
+            y0=y0,
+            saveat=saveat,
+            solver_state=state,
+            y0_core_ndim=1,
+        )
+
+
+@per_element
 def test_failed_element_keeps_its_own_times(strategy):
-    """With ``throw=False`` a failed element's save times aren't shared."""
+    """With ``throw=False`` a failed element keeps its own save times."""
     stiff_first = dfx.ODETerm(
         lambda _t, y, _a: -jnp.where(y[..., 1:] > 0.5, 1e4, 1.0) * y
     )
@@ -397,6 +424,39 @@ def test_size_one_batch_dims_kept(strategy):
     )
     assert soln.ys.shape == (1, 4, 5, 3)
     assert jax.tree.leaves(soln.stats)[0].shape == (1, 4)
+
+
+@all_strategies
+def test_scan_adjoint_auto_max_steps(strategy):
+    """`ScanAdjoint` on a `StepTo` grid with ``max_steps="auto"``, batch-first."""
+    t0, t1, stepto, _ = fixed_steps(0.0, 0.125, 8)
+
+    def solve(adjoint, strategy, y0):
+        solver = DiffEqSolver(
+            dfx.Tsit5(),
+            stepsize_controller=stepto,
+            adjoint=adjoint,
+            loop_strategy=strategy,
+        )
+        return solver(
+            term, t0=t0, t1=t1, dt0=None, y0=y0, saveat=saveat, y0_core_ndim=1
+        ).ys
+
+    y0 = jnp.arange(1.0, 13.0).reshape(4, 3)
+    got = solve(ScanAdjoint(), strategy, y0)
+    want = solve(dfx.DirectAdjoint(), lstrat.NoLoop, y0)
+    assert got.shape == (4, 5, 3)
+    assert jnp.allclose(got, want, rtol=1e-14, atol=0)
+
+    def loss(adjoint, strategy):
+        return jax.grad(lambda y0: (solve(adjoint, strategy, y0) ** 2).sum())(y0)
+
+    assert jnp.allclose(
+        loss(ScanAdjoint(), strategy),
+        loss(dfx.DirectAdjoint(), lstrat.NoLoop),
+        rtol=1e-12,
+        atol=0,
+    )
 
 
 # ==========================================================

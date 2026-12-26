@@ -150,12 +150,13 @@ class DiffEqSolver(AbstractDiffEqSolver):  # pylint: disable=R0903,W0223
 
     The ``loop_strategy`` field says how the batch is solved. The default,
     ``NoLoop``, solves it as one system, with one step-size controller for the
-    whole batch. The solution is batch-first, ``(*batch, time, *core)``.
+    whole batch. The solution is batch-first, ``(*batch, time, *core)``,
+    and ``ts`` is ``(*batch, time)``.
 
     >>> soln = solver(term, t0=0, t1=3, dt0=0.1, y0=y0, saveat=saveat,
     ...               y0_core_ndim=1)
     >>> soln.ys.shape, soln.ts.shape
-    ((2, 4, 3), (4,))
+    ((2, 4, 3), (2, 4))
 
     ``VMap``, ``Vectorize`` and ``Scan`` solve each element on its own, so an
     element's steps don't depend on the rest of the batch. The layout is the

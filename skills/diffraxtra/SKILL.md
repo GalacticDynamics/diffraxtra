@@ -170,17 +170,14 @@ for strategy in (lstrat.NoLoop, lstrat.VMap, lstrat.Scan):
         term, t0=0.0, t1=1.0, dt0=0.1, y0=batch_y0, saveat=grid, y0_core_ndim=1
     )
     assert bsol.ys.shape == (4, 5, 3)  # (*batch, time, *core)
-    assert bsol.ts.shape == (5,)  # one copy when every element saves at the same times
+    assert bsol.ts.shape == (4, 5)  # (*batch, time); t0 and t1 are (*batch,)
     assert bsol.stats["num_steps"].shape == (4,)  # per element; shared under NoLoop
     dense = bsol.evaluate(jnp.array([0.2, 0.7]))
     assert dense.shape == (4, 2, 3)  # (*batch, *t, *core)
 ```
 
-Under a per-element strategy, `ts`, `t0` and `t1` stay per element,
-`(*batch, time)` and `(*batch,)`, when the save times can differ between
-elements: with batched `t0`/`t1`, an `event`, `SaveAt(steps=True)`,
-`throw=False` (a failed element stops saving early), or an empty batch (no
-element to copy them from). Under `NoLoop` they are always shared.
+`ts`, `t0`, `t1`, `result` and `stats` always have the batch in front too. Under
+`NoLoop` they are the one solve's values, the same for every element.
 
 Things to know:
 
@@ -194,9 +191,10 @@ Things to know:
   `event` and `max_steps` are shared by every element. A `solver_state`,
   `controller_state` or `made_jump` leaf is split between the elements when its
   shape starts with the batch shape (as a state made for the whole batch does),
-  and passed whole to each element otherwise. A state made for one element whose
-  shape happens to start with the batch shape is split by mistake; make it for
-  the whole batch instead.
+  and passed whole to each element when it doesn't start with the batch's first
+  dim. A leaf that starts like the batch but doesn't match it raises a
+  `ValueError`. A state made for one element whose shape happens to start with
+  the batch shape is split by mistake; make it for the whole batch instead.
 - **`NoLoop` couples the elements.** A stiff element shrinks the steps of all of
   them, so an element's error and cost depend on its batch-mates. Use a
   per-element strategy when that matters; `NoLoop` can be cheaper per element
@@ -470,19 +468,20 @@ compile-time constant everywhere it is used.
 
 ## Troubleshooting
 
-| Symptom                                                                       | Cause / fix                                                                                                                                                                                 |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `soln.evaluate(array_of_times)` fails on a normal diffrax solution            | That is plain `diffrax.DenseInterpolation` — one time at a time. Wrap it: `vectorize_interpolation=True` or `apply_to_solution`.                                                            |
-| Output has one dimension too many or too few                                  | Re-read the shape contract: `(*batch_shape, *jnp.shape(t), *jnp.shape(y0))`. A scalar `t` contributes nothing; an unbatched solve contributes nothing.                                      |
-| `vmap got inconsistent sizes for array axes to be mapped`                     | A hand-passed `batch_shape` whose ndim doesn't match the solve's. Let it be inferred.                                                                                                       |
-| `batch_shape == ()` on a solve you thought was batched                        | It is read from `t0_if_trivial`, so it reflects `vmap`ping the _solve_. A vector `y0` is not a batch.                                                                                       |
-| `ValueError: max_steps=None is incompatible with saving at steps=True`        | Pass a concrete `max_steps` for that call. The field is per-solver; the override is per-call.                                                                                               |
-| `ValueError: loop_strategy=... needs the batch declared`                      | A per-element strategy or batched `t0`/`t1` without `y0_core_ndim`. Pass it: the number of trailing dims of `y0` per element.                                                               |
-| `ValueError: loop_strategy=NoLoop solves the batch as one system`             | Batched `t0`/`t1` with `NoLoop`. Use `VMap`, `Vectorize`, `Scan`, or `Determine`.                                                                                                           |
-| `TypeError: unsupported operand type(s) for -`                                | `evaluate(t0, t1)` on a PyTree `y0`. Evaluate twice and combine yourself.                                                                                                                   |
-| `NotImplementedError: serialization of host_callbacks is not yet implemented` | `jax.export` of a `ScanAdjoint` solve, or of a diffrax `throw=True` solve: raising an error uses a host callback. Set `EQX_ON_ERROR=nan` in the environment; a failed check then gives NaN. |
-| Recompiling on every call                                                     | A new `max_steps` each time (static), or a fresh solver/controller object each time. Build the `DiffEqSolver` once.                                                                         |
-| `TypeError: Cannot convert <class ...> to <class ...>`                        | `from_` on an instance of a different (sub)class. The identity overload requires `type(obj) is cls`.                                                                                        |
+| Symptom                                                                                                   | Cause / fix                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `soln.evaluate(array_of_times)` fails on a normal diffrax solution                                        | That is plain `diffrax.DenseInterpolation` — one time at a time. Wrap it: `vectorize_interpolation=True` or `apply_to_solution`.                                                            |
+| Output has one dimension too many or too few                                                              | Re-read the shape contract: `(*batch_shape, *jnp.shape(t), *jnp.shape(y0))`. A scalar `t` contributes nothing; an unbatched solve contributes nothing.                                      |
+| `vmap got inconsistent sizes for array axes to be mapped`                                                 | A hand-passed `batch_shape` whose ndim doesn't match the solve's. Let it be inferred.                                                                                                       |
+| `batch_shape == ()` on a solve you thought was batched                                                    | It is read from `t0_if_trivial`, so it reflects `vmap`ping the _solve_. A vector `y0` is not a batch.                                                                                       |
+| `ValueError: max_steps=None is incompatible with saving at steps=True`                                    | Pass a concrete `max_steps` for that call. The field is per-solver; the override is per-call.                                                                                               |
+| `ValueError: loop_strategy=... needs the batch declared`                                                  | A per-element strategy or batched `t0`/`t1` without `y0_core_ndim`. Pass it: the number of trailing dims of `y0` per element.                                                               |
+| `ValueError: loop_strategy=NoLoop solves the batch as one system`                                         | Batched `t0`/`t1` with `NoLoop`. Use `VMap`, `Vectorize`, `Scan`, or `Determine`.                                                                                                           |
+| `ValueError: a solver_state, controller_state or made_jump leaf of shape ... starts like the batch shape` | A continued solve whose state leaf has only part of the batch in front. Give it the whole batch shape, or none.                                                                             |
+| `TypeError: unsupported operand type(s) for -`                                                            | `evaluate(t0, t1)` on a PyTree `y0`. Evaluate twice and combine yourself.                                                                                                                   |
+| `NotImplementedError: serialization of host_callbacks is not yet implemented`                             | `jax.export` of a `ScanAdjoint` solve, or of a diffrax `throw=True` solve: raising an error uses a host callback. Set `EQX_ON_ERROR=nan` in the environment; a failed check then gives NaN. |
+| Recompiling on every call                                                                                 | A new `max_steps` each time (static), or a fresh solver/controller object each time. Build the `DiffEqSolver` once.                                                                         |
+| `TypeError: Cannot convert <class ...> to <class ...>`                                                    | `from_` on an instance of a different (sub)class. The identity overload requires `type(obj) is cls`.                                                                                        |
 
 ## Version notes
 

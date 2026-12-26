@@ -48,6 +48,27 @@ def batch_shape(
     return jnp.broadcast_shapes(jnp.shape(t0), jnp.shape(t1), *y_batches)
 
 
+def state_core_ndim(x: Any, batch: tuple[int, ...], /) -> int:
+    """Give the core ndim of a state leaf: split it if it starts with the batch.
+
+    A leaf whose shape starts with the batch shape is split between the
+    elements; one that doesn't start with the batch's first dim is passed whole
+    to each. A leaf that starts like the batch but doesn't match it raises.
+    """
+    shape = jnp.shape(x)
+    if shape[: len(batch)] == batch:
+        return len(shape) - len(batch)
+    if shape[:1] == batch[:1]:
+        msg = (
+            f"a solver_state, controller_state or made_jump leaf of shape {shape} "
+            f"starts like the batch shape {batch} but doesn't match it. Give it "
+            "the whole batch shape in front to split it between the elements, "
+            "or no batch dims to pass it whole to each."
+        )
+        raise ValueError(msg)
+    return len(shape)
+
+
 def solve_batched(  # pylint: disable=R0913,R0914,R0917
     strategy: type[lstrat.AbstractLoopStrategy],
     solve: Callable[..., dfx.Solution],
@@ -58,9 +79,6 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
     /,
     *,
     y0_core_ndim: int | PyTree[int] | None,
-    saveat: dfx.SaveAt,
-    event: dfx.Event | None,
-    throw: bool,
 ) -> dfx.Solution:
     """Solve ``solve(t0=, t1=, y0=, **state)`` with ``strategy``, batch-first."""
     times_batched = jnp.ndim(t0) > 0 or jnp.ndim(t1) > 0
@@ -97,9 +115,12 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
         )
         soln: dfx.Solution = solve(t0=t0, t1=t1, y0=y0, **state)
         # Move the batch in front of the save times, in ys and in dense output,
-        # and give each element the (shared) result and stats.
+        # and give each element the (shared) times, result and stats.
         return dataclasses.replace(
             soln,
+            t0=jnp.broadcast_to(soln.t0, batch),
+            t1=jnp.broadcast_to(soln.t1, batch),
+            ts=jax.tree.map(lambda t: jnp.broadcast_to(t, batch + t.shape), soln.ts),
             ys=jax.tree.map(lambda y: jnp.moveaxis(y, 0, len(batch)), soln.ys),
             result=jax.tree.map(lambda x: jnp.broadcast_to(x, batch), soln.result),
             stats=jax.tree.map(lambda x: jnp.broadcast_to(x, batch), soln.stats),
@@ -112,12 +133,10 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
         )
 
     # One solve per element. Every leaf of y0 and of the state is its own
-    # argument with its own core dims. A state leaf whose shape starts with the
-    # batch is split between the elements; any other is passed whole to each.
+    # argument with its own core dims.
     leaves, treedef = jax.tree.flatten((y0, state))
     ncore = jax.tree.leaves(core) + [
-        jnp.ndim(x) - len(batch) * (jnp.shape(x)[: len(batch)] == batch)
-        for x in jax.tree.leaves(state)
+        state_core_ndim(x, batch) for x in jax.tree.leaves(state)
     ]
 
     def solve_one(t0: Any, t1: Any, *leaves: Any) -> dfx.Solution:
@@ -130,27 +149,4 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
     )
     soln = jaxmore.loop(strategy, solve_one, signature=signature)(t0, t1, *leaves)
 
-    # Keep one copy of the save times when every element saves at the same
-    # times. They differ with batched times, an event, the adaptive steps, or a
-    # failed solve that `throw=False` lets through. An empty batch has no copy.
-    saves_steps = any(
-        sub.steps
-        for sub in jax.tree.leaves(
-            saveat.subs, is_leaf=lambda x: isinstance(x, dfx.SubSaveAt)
-        )
-    )
-    if (
-        not times_batched
-        and event is None
-        and not saves_steps
-        and throw
-        and 0 not in batch
-    ):
-        first = (0,) * len(batch)
-        soln = dataclasses.replace(
-            soln,
-            t0=soln.t0[first],  # type: ignore[index]
-            t1=soln.t1[first],  # type: ignore[index]
-            ts=jax.tree.map(lambda t: t[first], soln.ts),
-        )
     return VectorizedDenseInterpolation.apply_to_solution(soln)

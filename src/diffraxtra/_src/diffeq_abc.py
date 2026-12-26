@@ -260,9 +260,6 @@ class AbstractDiffEqSolver(eqx.Module):
                 y0,
                 state,
                 y0_core_ndim=y0_core_ndim,
-                saveat=saveat,
-                event=event,
-                throw=throw,
             )
 
         soln: dfx.Solution = solve(t0=t0, t1=t1, y0=y0, **state)

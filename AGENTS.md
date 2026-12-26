@@ -43,15 +43,15 @@ lives under `src/diffraxtra/_src/` and is private. Each public class is an
 abstract/`@final` pair of `equinox.Module`s, with `eqx.AbstractVar` fields on
 the ABC.
 
-| Module                                                       | Provides                                                                                                                                                                                                           |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [\_src/diffeq_abc.py](src/diffraxtra/_src/diffeq_abc.py)     | `AbstractDiffEqSolver`: the five `AbstractVar` fields, the plum-dispatched `__call__` pair that forwards to `dfx.diffeqsolve`, the `params` signature scrape, and four `from_` overloads                           |
-| [\_src/diffeq.py](src/diffraxtra/_src/diffeq.py)             | `DiffEqSolver`: the `@final` concrete module, plus the `default_stepsize_controller` / `default_max_steps` / `default_adjoint` re-exports                                                                          |
-| [\_src/interp.py](src/diffraxtra/_src/interp.py)             | `AbstractVectorizedDenseInterpolation` and `VectorizedDenseInterpolation`: the batch-flattening `__init__`, the doubly-vmapped `evaluate`, the `DenseInterpolation` property forwards, and three `from_` overloads |
-| [\_src/steps.py](src/diffraxtra/_src/steps.py)               | `fixed_steps`: the `optimization_barrier`-wrapped `StepTo` grid and `(t0, t1, StepTo, max_steps)`                                                                                                                  |
-| [\_src/scan_adjoint.py](src/diffraxtra/_src/scan_adjoint.py) | `ScanAdjoint`: a `diffrax.AbstractAdjoint` (not an abstract/final pair) whose `loop` swaps diffrax's outer while loop for a block-checkpointed `lax.scan`                                                          |
-| [\_src/batching.py](src/diffraxtra/_src/batching.py)         | `solve_batched`: the `loop_strategy` / `y0_core_ndim` path of `__call__` — resolves `Determine`, solves the batch as one system (`NoLoop`) or per element through `jaxmore.loop`, and returns it batch-first       |
-| [conftest.py](conftest.py)                                   | sybil collection and x64                                                                                                                                                                                           |
+| Module                                                       | Provides                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [\_src/diffeq_abc.py](src/diffraxtra/_src/diffeq_abc.py)     | `AbstractDiffEqSolver`: the five `AbstractVar` fields, the plum-dispatched `__call__` pair that forwards to `dfx.diffeqsolve`, the `params` signature scrape, and four `from_` overloads                                                                                            |
+| [\_src/diffeq.py](src/diffraxtra/_src/diffeq.py)             | `DiffEqSolver`: the `@final` concrete module, plus the `default_stepsize_controller` / `default_max_steps` / `default_adjoint` re-exports                                                                                                                                           |
+| [\_src/interp.py](src/diffraxtra/_src/interp.py)             | `AbstractVectorizedDenseInterpolation` and `VectorizedDenseInterpolation`: the static `batch_shape` and keyword-only `y_batch_ndim` fields, the batch-flattening `__init__`, the doubly-vmapped `evaluate`, the `DenseInterpolation` property forwards, and three `from_` overloads |
+| [\_src/steps.py](src/diffraxtra/_src/steps.py)               | `fixed_steps`: the `optimization_barrier`-wrapped `StepTo` grid and `(t0, t1, StepTo, max_steps)`                                                                                                                                                                                   |
+| [\_src/scan_adjoint.py](src/diffraxtra/_src/scan_adjoint.py) | `ScanAdjoint`: a `diffrax.AbstractAdjoint` (not an abstract/final pair) whose `loop` swaps diffrax's outer while loop for a block-checkpointed `lax.scan`                                                                                                                           |
+| [\_src/batching.py](src/diffraxtra/_src/batching.py)         | `solve_batched`: the `loop_strategy` / `y0_core_ndim` path of `__call__` — resolves `Determine`, solves the batch as one system (`NoLoop`) or per element through `jaxmore.loop`, and returns it batch-first                                                                        |
+| [conftest.py](conftest.py)                                   | sybil collection and x64                                                                                                                                                                                                                                                            |
 
 `__call__` is **two** methods: a `@dispatch`ed positional one on the class, and
 a keyword-only overload registered underneath as
@@ -169,9 +169,9 @@ example run by [sybil](https://sybil.readthedocs.io) from
 ## Dependencies
 
 `diffrax>=0.7.1,<0.8`, `equinox>=0.13.1`, `jax>=0.7.2`, `jaxmore>=0.5`,
-`jaxtyping>=0.3.7`, `packaging>=24.0` (transitive, for jaxmore),
-`plum-dispatch>=2.5.7`, `typing_extensions>=4.12.2`; Python >=3.11. Minimum
-supported versions follow
+`jaxtyping>=0.3.7`, `packaging>=23.2` (declared for jaxmore's
+`optional-dependencies`), `plum-dispatch>=2.5.7`, `typing_extensions>=4.12.2`;
+Python >=3.11. Minimum supported versions follow
 [SPEC 0](https://scientific-python.org/specs/spec-0000/).
 
 ## Code graph

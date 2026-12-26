@@ -730,7 +730,7 @@ requires-dist = [
     { name = "jax", specifier = ">=0.7.2" },
     { name = "jaxmore", specifier = ">=0.5" },
     { name = "jaxtyping", specifier = ">=0.3.7" },
-    { name = "packaging", specifier = ">=24.0" },
+    { name = "packaging", specifier = ">=23.2" },
     { name = "plum-dispatch", specifier = ">=2.5.7" },
     { name = "typing-extensions", specifier = ">=4.12.2" },
 ]

@@ -41,6 +41,7 @@
 
 [project.urls]
   Homepage = "https://github.com/GalacticDynamics/diffraxtra"
+  Documentation = "https://diffraxtra.readthedocs.io"
   "Bug Tracker" = "https://github.com/GalacticDynamics/diffraxtra/issues"
   Discussions = "https://github.com/GalacticDynamics/diffraxtra/discussions"
   Changelog = "https://github.com/GalacticDynamics/diffraxtra/releases"
@@ -63,6 +64,13 @@ dev = [
 build = [
   "build>=1.3.0",
 ]
+docs = [
+  "markdown-exec>=1.12",
+  "matplotlib>=3.10",
+  "griffe-sphinx>=0.1.1",
+  "mkdocstrings-python>=2.0",
+  "zensical>=0.1.6",
+]
 lint = [
   "mypy>=1.19.0",
   "prek>=0.5.3",
@@ -74,6 +82,7 @@ nox = [
 ]
 test = [
   "attrs>=25.3.0",
+  "matplotlib>=3.10",  # the tutorials in docs/ draw figures
   "pytest>=8.3.3",
   "pytest-cov>=6.2.1",
   "pytest-github-actions-annotate-failures>=0.2.0",
@@ -155,7 +164,7 @@ filterwarnings = [
   "ignore:jax\\.core\\.\\w+ is deprecated:DeprecationWarning",
 ]
 log_cli_level = "INFO"
-testpaths = ["README.md", "src/", "skills/", "tests/"]
+testpaths = ["README.md", "docs/", "src/", "skills/", "tests/"]
 norecursedirs = [
   ".*",          # ignores .hypothesis, .git, etc.
   "__pycache__"
@@ -191,7 +200,7 @@ src = ["src"]
   [tool.ruff.lint.per-file-ignores]
   "tests/**" = ["ANN", "S101", "T20"]
   "noxfile.py" = ["T20"]
-  "docs/conf.py" = ["INP001"]
+  "docs/_static/figure.py" = ["INP001"]
 
   [tool.ruff.lint.isort]
   combine-as-imports = true
@@ -228,6 +237,8 @@ constraint-dependencies = [
   # Matplotlib
   "matplotlib>=3.10",
   "pillow>=10.3.0",
+  "pyparsing>=3.1", # 3.0.1 imports `sre_constants`, a warning on Python 3.11
+  "six>=1.16", # older importers lack `find_spec`, a warning on Python 3.11
   # Jax
   "scipy>=1.14",
   # Misc

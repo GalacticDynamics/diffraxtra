@@ -205,9 +205,9 @@ constants, since a static field that varies is a recompilation per value.
 
 ## Tests are doctests
 
-`tests/` contains one test (the version check). Everything else is examples
-collected by sybil from [conftest.py](../../../conftest.py) over `README.md`,
-`src`, `skills`, `tests`.
+`tests/` holds a few unit tests. Everything else is examples collected by sybil
+from [conftest.py](../../../conftest.py) over `README.md`, `docs`, `src`,
+`skills`, `tests`.
 
 - **A new public function, field, or overload with no `>>>` example is untested
   and uncovered.** This is the single most common gap in a PR here.

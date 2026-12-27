@@ -1,0 +1,113 @@
+[project]
+copyright = "Copyright &copy; 2024 Nathaniel Starkman"
+edit_uri = "edit/main/docs/"
+extra_css = ["_static/extra.css"]
+extra_javascript = [
+  "_static/mathjax.js",
+  "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js",
+]
+repo_name = "GalacticDynamics/diffraxtra"
+repo_url = "https://github.com/GalacticDynamics/diffraxtra"
+site_description = "Extras for diffrax: solver objects, batched solves and dense output, and fixed-step solves you can differentiate twice."
+site_name = "diffraxtra"
+site_url = "https://diffraxtra.readthedocs.io/en/latest/"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Start here" = ["start/quickstart.md", "start/is-it-right.md"] },
+  { "Tutorials" = [
+    "tutorials/index.md",
+    "tutorials/orbit.md",
+    "tutorials/batch.md",
+    "tutorials/fit.md",
+  ] },
+  { "How-to guides" = [
+    "how-to/index.md",
+    "how-to/build-a-solver.md",
+    "how-to/evaluate-at-many-times.md",
+    "how-to/solve-a-batch.md",
+    "how-to/choose-a-loop-strategy.md",
+    "how-to/take-fixed-steps.md",
+    "how-to/shrink-a-dense-solution.md",
+    "how-to/avoid-recompiling.md",
+    "how-to/write-a-solver-class.md",
+  ] },
+  { "Reference" = [
+    "reference/index.md",
+    "reference/solvers.md",
+    "reference/dense-output.md",
+    "reference/fixed-steps.md",
+    "reference/shapes.md",
+    "reference/errors.md",
+  ] },
+  { "Explanation" = [
+    "explanation/index.md",
+    "explanation/diffraxtra-and-diffrax.md",
+    "explanation/one-system-or-many.md",
+    "explanation/scan-adjoint.md",
+    "explanation/subsample.md",
+  ] },
+  { "Changelog" = "https://github.com/GalacticDynamics/diffraxtra/releases" },
+]
+
+[project.validation]
+invalid_link_anchors = "error"
+invalid_links = "error"
+
+[project.theme]
+favicon = "_static/favicon.svg"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "search.highlight",
+]
+logo = "_static/favicon.svg"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+pymdownx.arithmatex.generic = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.superfences = {}
+tables = {}
+toc.permalink = true
+
+# Runs the figure blocks in docs/tutorials/ while building.
+[project.plugins.markdown-exec]
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "numpy"
+extensions = ["griffe_sphinx"] # reads the `#:` comments above the fields
+heading_level = 2
+members_order = "source"
+separate_signature = true
+show_root_full_path = false
+show_root_heading = true
+show_signature_annotations = true
+show_source = false

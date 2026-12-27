@@ -68,6 +68,7 @@ def test(s: nox.Session, /) -> None:
 @session(uv_groups=["docs"], reuse_venv=True)
 def docs(s: nox.Session, /) -> None:
     """Build the docs into site/, failing on warnings. `-- --serve` previews them."""
+    s.env["MPLBACKEND"] = "agg"  # pages build in threads, where a GUI backend fails
     if "--serve" in s.posargs:
         s.run("zensical", "serve")
         return

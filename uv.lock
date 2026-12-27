@@ -31,6 +31,7 @@ constraints = [
     { name = "pyproject-hooks", specifier = ">=1.0.0" },
     { name = "pyyaml", specifier = ">=5.1" },
     { name = "scipy", specifier = ">=1.14" },
+    { name = "six", specifier = ">=1.16" },
     { name = "tomli", specifier = ">=1.0" },
     { name = "wcwidth", specifier = ">=0.1.0" },
 ]

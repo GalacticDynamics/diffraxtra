@@ -141,6 +141,58 @@ class DiffEqSolver(AbstractDiffEqSolver):  # pylint: disable=R0903,W0223
     `diffraxtra.fixed_steps` builds a `diffrax.StepTo` grid from ``t0``,
     ``dt`` and a number of steps.
 
+    **Batches.** ``y0_core_ndim`` declares a batch: it is the number of
+    trailing dims of each ``y0`` leaf that belong to one element. Here each
+    element is a 3-vector, so ``y0`` holds a batch of 2.
+
+    >>> y0 = jnp.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    >>> saveat = dfx.SaveAt(ts=[0.0, 1.0, 2.0, 3.0])
+
+    The ``loop_strategy`` field says how the batch is solved. The default,
+    ``NoLoop``, solves it as one system, with one step-size controller for the
+    whole batch. The solution is batch-first, ``(*batch, time, *core)``,
+    and ``ts`` is ``(*batch, time)``.
+
+    >>> soln = solver(term, t0=0, t1=3, dt0=0.1, y0=y0, saveat=saveat,
+    ...               y0_core_ndim=1)
+    >>> soln.ys.shape, soln.ts.shape
+    ((2, 4, 3), (2, 4))
+
+    ``VMap``, ``Vectorize`` and ``Scan`` solve each element on its own, so an
+    element's steps don't depend on the rest of the batch. The layout is the
+    same.
+
+    >>> import jaxmore.loop_strategies as lstrat
+    >>> per_element = DiffEqSolver(dfx.Dopri5(), loop_strategy=lstrat.VMap,
+    ...     stepsize_controller=dfx.PIDController(rtol=1e-5, atol=1e-5))
+    >>> soln = per_element(term, t0=0, t1=3, dt0=0.1, y0=y0, saveat=saveat,
+    ...                    y0_core_ndim=1)
+    >>> soln.ys.shape, soln.stats["num_steps"].shape
+    ((2, 4, 3), (2,))
+
+    The field is the only way to choose. For one call, use
+    `dataclasses.replace`.
+
+    >>> import dataclasses
+
+    Batched ``t0`` or ``t1`` need a per-element solve. ``Determine`` uses one
+    only then, and solves the batch as one system otherwise.
+
+    >>> auto = dataclasses.replace(per_element, loop_strategy=lstrat.Determine)
+    >>> soln = auto(term, t0=jnp.array([0.0, 1.0]), t1=3, dt0=0.1, y0=y0,
+    ...             saveat=dfx.SaveAt(t0=True, t1=True), y0_core_ndim=1)
+    >>> soln.ts
+    Array([[0., 3.],
+           [1., 3.]], dtype=float64)
+
+    A per-element strategy can't tell the batch from the core dims of ``y0``,
+    so it asks for ``y0_core_ndim``.
+
+    >>> per_element(term, t0=0, t1=3, dt0=0.1, y0=y0)
+    Traceback (most recent call last):
+    ...
+    ValueError: loop_strategy=VMap needs the batch declared: pass y0_core_ndim, ...
+
     """
 
     #: The solver for the differential equation.

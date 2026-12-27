@@ -7,6 +7,7 @@ This is private API.
 __all__ = ["AbstractVectorizedDenseInterpolation", "VectorizedDenseInterpolation"]
 
 import functools as ft
+import math
 from collections.abc import Callable, Mapping
 from typing import Any, TypeAlias, cast, final
 from typing_extensions import override
@@ -37,6 +38,10 @@ class AbstractVectorizedDenseInterpolation(dfx.AbstractPath[Any]):
     #: The batch shape of the interpolation without vectorization over the
     #: solver that produced this interpolation. E.g.
     batch_shape: eqx.AbstractVar[Shape]
+
+    #: The number of leading dims of each interpolated ``y`` that are a batch
+    #: solved as one system. `evaluate` puts them in front of the time dims.
+    y_batch_ndim: int = eqx.field(default=0, static=True, kw_only=True)
 
     @property
     def batch_ndim(self) -> int:
@@ -75,8 +80,9 @@ class AbstractVectorizedDenseInterpolation(dfx.AbstractPath[Any]):
                 the left-limit or the right-limit at that point.
 
         Return:
-            The solution at the given time.
-            Shape (*batch, *time, *y0.shape)
+            The solution at the given time, of shape
+            ``(*batch, *y0.shape[:k], *time, *y0.shape[k:])`` with
+            ``k = y_batch_ndim``.
 
         """
         # If t1, then return the difference
@@ -102,7 +108,12 @@ class AbstractVectorizedDenseInterpolation(dfx.AbstractPath[Any]):
         # Reshape the 0th dimension back to the original batch shape.
         ys = jax.tree.map(lambda x: x.reshape(*self.batch_shape, *x.shape[1:]), ys)
 
-        return ys  # noqa: RET504
+        # Put the batch dims of y in front of the time dims.
+        nb, nt, k = self.batch_ndim, len(t0shape), self.y_batch_ndim
+        return jax.tree.map(
+            lambda x: jnp.moveaxis(x, range(nb + nt, nb + nt + k), range(nb, nb + k)),
+            ys,
+        )
 
     @override
     @property
@@ -312,13 +323,16 @@ class VectorizedDenseInterpolation(AbstractVectorizedDenseInterpolation):
 
     #: The batch shape of the interpolation without vectorization over the
     #: solver that produced this interpolation. E.g.
-    batch_shape: Shape = eqx.field(converter=tuple)
+    batch_shape: Shape = eqx.field(converter=tuple, static=True)
 
     def __init__(
         self,
         scalar_interpolation: dfx.DenseInterpolation,
         batch_shape: Shape | None = None,
+        *,
+        y_batch_ndim: int = 0,
     ) -> None:
+        self.y_batch_ndim = y_batch_ndim
         # Store the batch shape
         self.batch_shape = (
             jnp.shape(scalar_interpolation.t0_if_trivial)
@@ -328,7 +342,9 @@ class VectorizedDenseInterpolation(AbstractVectorizedDenseInterpolation):
 
         # Flatten the batch shape of the interpolation
         self.scalar_interpolation = jax.tree.map(
-            lambda x: x.reshape(-1, *x.shape[self.batch_ndim :]),
+            lambda x: x.reshape(
+                math.prod(x.shape[: self.batch_ndim]), *x.shape[self.batch_ndim :]
+            ),
             scalar_interpolation,
             is_leaf=eqx.is_array,
         )

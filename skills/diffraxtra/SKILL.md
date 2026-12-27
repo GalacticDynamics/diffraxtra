@@ -9,8 +9,10 @@ description:
   `apply_to_solution` appears, when a per-call `max_steps` or `event` override
   is needed, when `max_steps=None` conflicts with a `diffrax.SaveAt`, when a
   `DiffEqSolver` recompiles on every call, or when running a fixed number of
-  `diffrax.StepTo` steps with `fixed_steps`, or when a fixed-step solve needs
-  `jax.hessian` or other forward-over-reverse autodiff (`ScanAdjoint`).
+  `diffrax.StepTo` steps with `fixed_steps`, when a fixed-step solve needs
+  `jax.hessian` or other forward-over-reverse autodiff (`ScanAdjoint`), or when
+  choosing whether a batch is solved as one system or element by element
+  (`loop_strategy`, `y0_core_ndim`).
 ---
 
 # Using diffraxtra Effectively
@@ -34,8 +36,9 @@ description:
 `Abstract*`/`@final` pair of `equinox.Module`s with a `plum`-dispatched `from_`
 constructor. `ScanAdjoint` is a plain `diffrax.AbstractAdjoint`.
 
-Checked against diffraxtra 1.8.0, diffrax 0.7.2, equinox 0.13.8, plum-dispatch
-2.9.0, jax 0.10.2, Python >=3.11. The supported floor is `diffrax>=0.7.1`.
+Checked against diffraxtra 1.8.1 plus `loop_strategy`, diffrax 0.7.2, equinox
+0.13.8, plum-dispatch 2.9.0, jax 0.10.2, jaxmore 0.7.0, Python >=3.11. The
+supported floor is `diffrax>=0.7.1`.
 
 ## Quick start
 
@@ -62,7 +65,10 @@ assert soln.evaluate(jnp.array([0.1, 0.2, 0.3, 0.4]).reshape(2, 2)).shape == (2,
 
 `solver(...)` forwards everything to `diffrax.diffeqsolve` — the signature is
 diffrax's, minus the three arguments the object already holds
-(`solver`/`stepsize_controller`/`adjoint`), plus `vectorize_interpolation`.
+(`solver`/`stepsize_controller`/`adjoint`), plus `vectorize_interpolation` and
+`y0_core_ndim`. With `y0_core_ndim`, the call solves a batch, and with a
+per-element strategy or `Determine` `t0`/`t1` may be batched; see the Batches
+section.
 
 The examples below run in sequence and reuse `term`, `saveat`, `solver` and
 `pid` from here, except where a block re-imports for itself.
@@ -76,7 +82,11 @@ This is the thing to get right. `evaluate` returns
 ```
 
 — batch dimensions first, then the shape of the times you passed, then the shape
-of `y0`. Every one of the three parts can be empty.
+of `y0`. Every one of the three parts can be empty. A batch declared with
+`y0_core_ndim` (see the Batches section) also comes first, as
+`(*batch, *jnp.shape(t), *core)`. Under `NoLoop` that batch lives in `y0`, so
+`batch_shape` is `()` and the interpolation's `y_batch_ndim` moves that many
+leading dims of `y0` in front of the times.
 
 ```python
 import jax
@@ -133,6 +143,82 @@ it. If you construct the wrapper by hand, either let both be inferred or make
 sure the `batch_shape` you pass has the right **ndim**, not just the right
 product — the mismatch surfaces as an opaque `vmap got inconsistent sizes`
 error, from a later `evaluate`, not from the constructor.
+
+## Batches: `loop_strategy` and `y0_core_ndim`
+
+A `y0` of shape `(4, 3)` could be one 12-number state or four 3-vectors. diffrax
+can't tell, and neither can diffraxtra, so you say: `y0_core_ndim` is the number
+of trailing dims of each `y0` leaf that belong to one element (an int for every
+leaf, or a pytree of ints shaped like `y0` or a prefix of it). The leading dims,
+broadcast with the shapes of `t0` and `t1`, are the batch.
+
+The solver's `loop_strategy` field (from `jaxmore.loop_strategies`) then says
+how the batch is solved:
+
+| `loop_strategy`     | What runs                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `NoLoop` (default)  | One solve of the whole batch, with one step-size controller (one error norm over the batch).                                         |
+| `VMap`, `Vectorize` | One solve per element under `jax.vmap`. Each element has its own steps.                                                              |
+| `Scan`              | One solve per element under `jax.lax.map`: sequential, one solve in flight at a time (reverse-mode AD still stores every element's). |
+| `Determine`         | Per element (jaxmore's choice: `Scan` on CPU, `Vectorize` elsewhere) only when `t0` or `t1` is batched; otherwise `NoLoop`.          |
+
+With `y0_core_ndim`, every strategy returns the same layout:
+
+```python
+import jaxmore.loop_strategies as lstrat
+
+batch_y0 = jnp.ones((4, 3))
+grid = dfx.SaveAt(ts=jnp.linspace(0.0, 1.0, 5), dense=True)
+for strategy in (lstrat.NoLoop, lstrat.VMap, lstrat.Scan):
+    batched = DiffEqSolver(
+        dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy
+    )
+    bsol = batched(
+        term, t0=0.0, t1=1.0, dt0=0.1, y0=batch_y0, saveat=grid, y0_core_ndim=1
+    )
+    assert bsol.ys.shape == (4, 5, 3)  # (*batch, time, *core)
+    assert bsol.ts.shape == (4, 5)  # (*batch, time); t0 and t1 are (*batch,)
+    assert bsol.stats["num_steps"].shape == (4,)  # per element; shared under NoLoop
+    dense = bsol.evaluate(jnp.array([0.2, 0.7]))
+    assert dense.shape == (4, 2, 3)  # (*batch, *t, *core)
+```
+
+`ts`, `t0`, `t1`, `result`, `stats` and `event_mask` always have the batch in
+front too. Under `NoLoop` they are the one solve's values, the same for every
+element.
+
+Things to know:
+
+- **The field is the only way to choose.** For one call, use
+  `dataclasses.replace(solver, loop_strategy=lstrat.Scan)`.
+- **Without `y0_core_ndim`, under `NoLoop` (or `Determine` with scalar times),
+  nothing changes**: the call is `diffrax.diffeqsolve`, time-first, and
+  `vectorize_interpolation` works as before. With dense output, a declared batch
+  always gets a `VectorizedDenseInterpolation`. Its `evaluate` and `derivative`
+  are batch-first under every strategy, but its own `t0`, `t1` and `batch_shape`
+  are those of the solve: scalar-time under `NoLoop`, per element otherwise. Its
+  `ts` is flattened over that batch.
+- **Only `t0`, `t1`, `y0` and the state are mapped.** `args`, `dt0`, `saveat`,
+  `event` and `max_steps` are shared by every element. A `solver_state`,
+  `controller_state` or `made_jump` leaf is split between the elements when its
+  shape starts with the batch shape (as a state made for the whole batch does),
+  and passed whole to each element when it doesn't start with the batch's first
+  dim. A leaf that starts like the batch but doesn't match it raises a
+  `ValueError`. A state made for one element whose shape happens to start with
+  the batch shape is split by mistake; make it for the whole batch instead.
+  Under `VMap` and `Vectorize` a split `made_jump` that is true for any element
+  makes every element re-evaluate its first stage; this changes the answer only
+  if the `f0` in a given `solver_state` is wrong.
+- **`NoLoop` couples the elements.** A stiff element shrinks the steps of all of
+  them, so an element's error and cost depend on its batch-mates. Use a
+  per-element strategy when that matters; `NoLoop` can be cheaper per element
+  for large batches of similar problems.
+- **Under `NoLoop` your functions see the whole batch**; per element they see
+  one element. The vector field, an `Event`'s condition and a
+  `SubSaveAt(fn=...)` get `y` with the batch dims in front, so an event must
+  reduce to a scalar and `fn` must keep the batch dims leading in its output.
+  Saved solver and controller state and `made_jump` are those of the one solve,
+  not per element, so that you can continue it.
 
 ## Three ways to get a vectorized interpolation
 
@@ -299,7 +385,7 @@ solve is jitted for you. Consequences worth knowing before you profile:
   value is a separate compilation. Sweeping `max_steps` in a loop recompiles
   each time.
 - `throw` and `vectorize_interpolation` are Python `bool`s read at trace time —
-  also static.
+  also static. So are `loop_strategy` and `y0_core_ndim`.
 - A structurally different `solver`, `stepsize_controller`, or `adjoint`
   retraces. Reusing one `DiffEqSolver` instance across calls is the point.
 - `y0`'s dtype and shape are traced normally, so `y0=1` (int) and `y0=1.0`
@@ -396,17 +482,20 @@ compile-time constant everywhere it is used.
 
 ## Troubleshooting
 
-| Symptom                                                                       | Cause / fix                                                                                                                                                                                 |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `soln.evaluate(array_of_times)` fails on a normal diffrax solution            | That is plain `diffrax.DenseInterpolation` — one time at a time. Wrap it: `vectorize_interpolation=True` or `apply_to_solution`.                                                            |
-| Output has one dimension too many or too few                                  | Re-read the shape contract: `(*batch_shape, *jnp.shape(t), *jnp.shape(y0))`. A scalar `t` contributes nothing; an unbatched solve contributes nothing.                                      |
-| `vmap got inconsistent sizes for array axes to be mapped`                     | A hand-passed `batch_shape` whose ndim doesn't match the solve's. Let it be inferred.                                                                                                       |
-| `batch_shape == ()` on a solve you thought was batched                        | It is read from `t0_if_trivial`, so it reflects `vmap`ping the _solve_. A vector `y0` is not a batch.                                                                                       |
-| `ValueError: max_steps=None is incompatible with saving at steps=True`        | Pass a concrete `max_steps` for that call. The field is per-solver; the override is per-call.                                                                                               |
-| `TypeError: unsupported operand type(s) for -`                                | `evaluate(t0, t1)` on a PyTree `y0`. Evaluate twice and combine yourself.                                                                                                                   |
-| `NotImplementedError: serialization of host_callbacks is not yet implemented` | `jax.export` of a `ScanAdjoint` solve, or of a diffrax `throw=True` solve: raising an error uses a host callback. Set `EQX_ON_ERROR=nan` in the environment; a failed check then gives NaN. |
-| Recompiling on every call                                                     | A new `max_steps` each time (static), or a fresh solver/controller object each time. Build the `DiffEqSolver` once.                                                                         |
-| `TypeError: Cannot convert <class ...> to <class ...>`                        | `from_` on an instance of a different (sub)class. The identity overload requires `type(obj) is cls`.                                                                                        |
+| Symptom                                                                                                   | Cause / fix                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `soln.evaluate(array_of_times)` fails on a normal diffrax solution                                        | That is plain `diffrax.DenseInterpolation` — one time at a time. Wrap it: `vectorize_interpolation=True` or `apply_to_solution`.                                                                                                                                                                                                            |
+| Output has one dimension too many or too few                                                              | Re-read the shape contract: `(*batch_shape, *jnp.shape(t), *jnp.shape(y0))`, or `(*batch, *jnp.shape(t), *core)` for a declared batch. A scalar `t` contributes nothing; an unbatched solve contributes nothing.                                                                                                                            |
+| `vmap got inconsistent sizes for array axes to be mapped`                                                 | A hand-passed `batch_shape` whose ndim doesn't match the solve's. Let it be inferred.                                                                                                                                                                                                                                                       |
+| `batch_shape == ()` on a solve you thought was batched                                                    | It is read from `t0_if_trivial`, so it reflects `vmap`ping the _solve_. A vector `y0` is not a batch.                                                                                                                                                                                                                                       |
+| `ValueError: max_steps=None is incompatible with saving at steps=True`                                    | Pass a concrete `max_steps` for that call. The field is per-solver; the override is per-call.                                                                                                                                                                                                                                               |
+| `ValueError: loop_strategy=... needs the batch declared`                                                  | A per-element strategy, or batched `t0`/`t1` under `Determine`, without `y0_core_ndim`. Pass it: the number of trailing dims of `y0` per element.                                                                                                                                                                                           |
+| `ValueError: loop_strategy=NoLoop solves the batch as one system`                                         | Batched `t0`/`t1` with `NoLoop`. Use `VMap`, `Vectorize`, `Scan`, or `Determine`.                                                                                                                                                                                                                                                           |
+| `ValueError: a solver_state, controller_state or made_jump leaf of shape ... starts like the batch shape` | A state leaf whose leading dims match only part of the batch shape, such as a one-element state whose first dim equals the batch's first. Make it for the whole batch: `jnp.broadcast_to(leaf, batch + leaf.shape)` for one element's leaf, or `jnp.broadcast_to(leaf, batch + leaf.shape[len(batch):])` for a leaf with size-1 batch dims. |
+| `TypeError: unsupported operand type(s) for -`                                                            | `evaluate(t0, t1)` on a PyTree `y0`. Evaluate twice and combine yourself.                                                                                                                                                                                                                                                                   |
+| `NotImplementedError: serialization of host_callbacks is not yet implemented`                             | `jax.export` of a `ScanAdjoint` solve, or of a diffrax `throw=True` solve: raising an error uses a host callback. Set `EQX_ON_ERROR=nan` in the environment; a failed check then gives NaN.                                                                                                                                                 |
+| Recompiling on every call                                                                                 | A new `max_steps` each time (static), or a fresh solver/controller object each time. Build the `DiffEqSolver` once.                                                                                                                                                                                                                         |
+| `TypeError: Cannot convert <class ...> to <class ...>`                                                    | `from_` on an instance of a different (sub)class. The identity overload requires `type(obj) is cls`.                                                                                                                                                                                                                                        |
 
 ## Version notes
 

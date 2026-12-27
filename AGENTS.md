@@ -43,14 +43,15 @@ lives under `src/diffraxtra/_src/` and is private. Each public class is an
 abstract/`@final` pair of `equinox.Module`s, with `eqx.AbstractVar` fields on
 the ABC.
 
-| Module                                                       | Provides                                                                                                                                                                                                           |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [\_src/diffeq_abc.py](src/diffraxtra/_src/diffeq_abc.py)     | `AbstractDiffEqSolver`: the five `AbstractVar` fields, the plum-dispatched `__call__` pair that forwards to `dfx.diffeqsolve`, the `params` signature scrape, and four `from_` overloads                           |
-| [\_src/diffeq.py](src/diffraxtra/_src/diffeq.py)             | `DiffEqSolver`: the `@final` concrete module, plus the `default_stepsize_controller` / `default_max_steps` / `default_adjoint` re-exports                                                                          |
-| [\_src/interp.py](src/diffraxtra/_src/interp.py)             | `AbstractVectorizedDenseInterpolation` and `VectorizedDenseInterpolation`: the batch-flattening `__init__`, the doubly-vmapped `evaluate`, the `DenseInterpolation` property forwards, and three `from_` overloads |
-| [\_src/steps.py](src/diffraxtra/_src/steps.py)               | `fixed_steps`: the `optimization_barrier`-wrapped `StepTo` grid and `(t0, t1, StepTo, max_steps)`                                                                                                                  |
-| [\_src/scan_adjoint.py](src/diffraxtra/_src/scan_adjoint.py) | `ScanAdjoint`: a `diffrax.AbstractAdjoint` (not an abstract/final pair) whose `loop` swaps diffrax's outer while loop for a block-checkpointed `lax.scan`                                                          |
-| [conftest.py](conftest.py)                                   | sybil collection and x64                                                                                                                                                                                           |
+| Module                                                       | Provides                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [\_src/diffeq_abc.py](src/diffraxtra/_src/diffeq_abc.py)     | `AbstractDiffEqSolver`: the five `AbstractVar` fields, the plum-dispatched `__call__` pair that forwards to `dfx.diffeqsolve`, the `params` signature scrape, and four `from_` overloads                                                                                            |
+| [\_src/diffeq.py](src/diffraxtra/_src/diffeq.py)             | `DiffEqSolver`: the `@final` concrete module, plus the `default_stepsize_controller` / `default_max_steps` / `default_adjoint` re-exports                                                                                                                                           |
+| [\_src/interp.py](src/diffraxtra/_src/interp.py)             | `AbstractVectorizedDenseInterpolation` and `VectorizedDenseInterpolation`: the static `batch_shape` and keyword-only `y_batch_ndim` fields, the batch-flattening `__init__`, the doubly-vmapped `evaluate`, the `DenseInterpolation` property forwards, and three `from_` overloads |
+| [\_src/steps.py](src/diffraxtra/_src/steps.py)               | `fixed_steps`: the `optimization_barrier`-wrapped `StepTo` grid and `(t0, t1, StepTo, max_steps)`                                                                                                                                                                                   |
+| [\_src/scan_adjoint.py](src/diffraxtra/_src/scan_adjoint.py) | `ScanAdjoint`: a `diffrax.AbstractAdjoint` (not an abstract/final pair) whose `loop` swaps diffrax's outer while loop for a block-checkpointed `lax.scan`                                                                                                                           |
+| [\_src/batching.py](src/diffraxtra/_src/batching.py)         | `solve_batched`: the `loop_strategy` / `y0_core_ndim` path of `__call__` — resolves `Determine`, solves the batch as one system (`NoLoop`) or per element through `jaxmore.loop`, and returns it batch-first                                                                        |
+| [conftest.py](conftest.py)                                   | sybil collection and x64                                                                                                                                                                                                                                                            |
 
 `__call__` is **two** methods: a `@dispatch`ed positional one on the class, and
 a keyword-only overload registered underneath as
@@ -80,7 +81,8 @@ on us.
 
 ## Doctests are the test suite
 
-`tests/` holds the version check, `subsample` regression tests, and
+`tests/` holds the version check, the `subsample` regressions, the
+`loop_strategy` tests in `tests/test_loop_strategy.py`, and
 [tests/test_scan_adjoint.py](tests/test_scan_adjoint.py), which checks
 `ScanAdjoint` against `diffrax.DirectAdjoint`. Everything else collected is an
 example run by [sybil](https://sybil.readthedocs.io) from
@@ -118,25 +120,26 @@ example run by [sybil](https://sybil.readthedocs.io) from
   time to `len(ts) - 1` for a `diffrax.StepTo` controller and to the scraped
   `default_max_steps` otherwise.
 - **`__call__` is `eqx.filter_jit`-wrapped, twice.** `throw`,
-  `vectorize_interpolation` and `max_steps` are static; a structurally different
-  `solver` / `stepsize_controller` / `adjoint` retraces. Both dispatch overloads
-  need the decorator — the keyword one is jitted independently of the positional
-  one it delegates to.
+  `vectorize_interpolation`, `y0_core_ndim` and `max_steps` are static, as is
+  the `loop_strategy` field; a structurally different `solver` /
+  `stepsize_controller` / `adjoint` retraces. Both dispatch overloads need the
+  decorator — the keyword one is jitted independently of the positional one it
+  delegates to.
 - **The classes are not `strict=True`.** Equinox still enforces the
   `AbstractVar` contract, but only at **instantiation**: a subclass that forgets
   a field defines fine and then raises
   `TypeError: Can't instantiate abstract class ... with abstract attributes {'event'}`
   on first construction. Adding an `AbstractVar` to `AbstractDiffEqSolver` is
   therefore a breaking change for every downstream subclass, deferred to
-  runtime.
+  runtime. That is why `loop_strategy` is a concrete field with a default on the
+  ABC, not an `AbstractVar`.
 - **The `from_` overloads are module-bottom side effects.** They all shadow one
   name, so `# type: ignore[no-redef]` and ruff's `F811` ignore are load-bearing,
   not noise. Note the asymmetry: solver overloads register on the ABC
   (`AbstractDiffEqSolver.from_`), interpolation overloads register on the
   concrete `VectorizedDenseInterpolation`.
-- **`jax` and `numpy` are imported in `src/` but not declared** in
-  `[project.dependencies]` (which lists `diffrax`, `equinox`, `jaxtyping`,
-  `plum-dispatch`, `typing_extensions`). They arrive transitively.
+- **`numpy` is imported in `src/` but not declared** in
+  `[project.dependencies]`. It arrives transitively.
 - **CI runs `--resolution lowest`**, so new code must work on `diffrax>=0.7.1`,
   not just the newest release. Because that lowers _transitive_ deps too, a
   dependency that only publishes an old sdist can break the job during install,
@@ -166,9 +169,10 @@ example run by [sybil](https://sybil.readthedocs.io) from
 
 ## Dependencies
 
-`diffrax>=0.7.1,<0.8`, `equinox>=0.11.10`, `jaxtyping>=0.2.35`,
-`plum-dispatch>=2.5.7`, `typing_extensions>=4.12.2`; Python >=3.11. Minimum
-supported versions follow
+`diffrax>=0.7.1,<0.8`, `equinox>=0.13.1`, `jax>=0.7.2`, `jaxmore>=0.5`,
+`jaxtyping>=0.3.7`, `packaging>=23.2` (declared for jaxmore's dependency
+`optional-dependencies`), `plum-dispatch>=2.5.7`, `typing_extensions>=4.12.2`;
+Python >=3.11. Minimum supported versions follow
 [SPEC 0](https://scientific-python.org/specs/spec-0000/).
 
 ## Code graph

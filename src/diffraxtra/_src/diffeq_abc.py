@@ -20,10 +20,13 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 import diffrax as dfx
 import equinox as eqx
+import jax.numpy as jnp
+import jaxmore.loop_strategies as lstrat
 import numpy as np
 from jaxtyping import Array, ArrayLike, Bool, PyTree, Real
 from plum import dispatch
 
+from .batching import solve_batched
 from .interp import VectorizedDenseInterpolation
 
 if TYPE_CHECKING:
@@ -34,7 +37,8 @@ else:
     _MISSING_TYPE = type(MISSING)  # pylint: disable=invalid-name
 
 RealSz0Like: TypeAlias = Real[int | float | Array | np.ndarray[Any, Any], ""]
-BoolSz0Like: TypeAlias = Bool[ArrayLike, ""]
+RealLike: TypeAlias = Real[int | float | Array | np.ndarray[Any, Any], "..."]
+BoolLike: TypeAlias = Bool[ArrayLike, "..."]
 
 
 # Get the signature of `dfx.diffeqsolve`, first unwrapping the
@@ -135,6 +139,12 @@ class AbstractDiffEqSolver(eqx.Module):
     #: so you can override the `max_steps` argument when calling `DiffEqSolver`
     max_steps: eqx.AbstractVar[MaxStepsLike]
 
+    #: How a batch declared with ``y0_core_ndim`` is solved, as a
+    #: `jaxmore.loop_strategies` tag. See `DiffEqSolver` for the choices.
+    loop_strategy: type[lstrat.AbstractLoopStrategy] = eqx.field(
+        default=lstrat.NoLoop, static=True
+    )
+
     # -------------------------------------------
 
     # @ft.partial(quax.quaxify)  # TODO: so don't need to strip units
@@ -144,8 +154,8 @@ class AbstractDiffEqSolver(eqx.Module):
         self: "AbstractDiffEqSolver",
         terms: PyTree[dfx.AbstractTerm],
         /,
-        t0: RealSz0Like,
-        t1: RealSz0Like,
+        t0: RealLike,
+        t1: RealLike,
         dt0: RealSz0Like | None,
         y0: PyTree[ArrayLike],
         args: PyTree[Any] = None,
@@ -158,9 +168,10 @@ class AbstractDiffEqSolver(eqx.Module):
         progress_meter: dfx.AbstractProgressMeter[Any] = default_progress_meter,
         solver_state: PyTree[ArrayLike] | None = None,
         controller_state: PyTree[ArrayLike] | None = None,
-        made_jump: BoolSz0Like | None = None,
+        made_jump: BoolLike | None = None,
         # Extra options
         vectorize_interpolation: bool = False,
+        y0_core_ndim: int | PyTree[int] | None = None,
     ) -> dfx.Solution:
         """Solve a differential equation.
 
@@ -168,8 +179,11 @@ class AbstractDiffEqSolver(eqx.Module):
 
         Args:
             terms : the terms of the differential equation.
-            t0: the start of the region of integration.
-            t1: the end of the region of integration.
+            t0: the start of the region of integration. With
+                ``y0_core_ndim`` and a per-element ``loop_strategy`` (or
+                ``Determine``) it may be batched.
+            t1: the end of the region of integration. Batched as ``t0`` may
+                be.
             dt0: the step size to use for the first step.
             y0: the initial value. This can be any PyTree of JAX arrays.
             args: any additional arguments to pass to the vector field.
@@ -184,10 +198,22 @@ class AbstractDiffEqSolver(eqx.Module):
             progress_meter: a progress meter.
             solver_state: some initial state for the solver.
             controller_state: some initial state for the step size controller.
-            made_jump: whether a jump has just been made at t0.
+            made_jump: whether a jump has just been made at t0. Solved per
+                element, a ``solver_state``, ``controller_state`` or
+                ``made_jump`` leaf whose shape starts with the batch shape is
+                split between the elements, one that doesn't start with the
+                batch's first dim is passed whole to each, and any other
+                raises.
 
             vectorize_interpolation: whether to vectorize the interpolation
-                using `VectorizedDenseInterpolation`.
+                using `VectorizedDenseInterpolation`. A solve with
+                ``y0_core_ndim`` always does.
+            y0_core_ndim: the number of trailing dims of each ``y0`` leaf that
+                belong to one element (an int for every leaf, or a pytree of
+                ints like ``y0`` or a prefix of it). The leading dims,
+                broadcast with the shapes of ``t0`` and ``t1``, are the batch.
+                Giving it solves with ``loop_strategy`` and returns the
+                solution batch-first.
 
         """
         # Parse `max_steps`, allowing for it to be overridden.
@@ -206,13 +232,11 @@ class AbstractDiffEqSolver(eqx.Module):
 
         # Solve with `diffrax.diffeqsolve`, using the `DiffEqSolver`'s `solver`,
         # `stepsize_controller` and `adjoint`.
-        soln: dfx.Solution = dfx.diffeqsolve(
+        solve = ft.partial(
+            dfx.diffeqsolve,
             terms,
             self.solver,
-            t0,
-            t1,
-            dt0,
-            y0,
+            dt0=dt0,
             args=args,
             saveat=saveat,
             stepsize_controller=self.stepsize_controller,
@@ -221,10 +245,32 @@ class AbstractDiffEqSolver(eqx.Module):
             max_steps=max_steps,
             throw=throw,
             progress_meter=progress_meter,
-            solver_state=solver_state,
-            controller_state=controller_state,
-            made_jump=made_jump,
         )
+        state = {
+            "solver_state": solver_state,
+            "controller_state": controller_state,
+            "made_jump": made_jump,
+        }
+
+        # A declared batch, a per-element strategy or batched times go through
+        # the loop strategy.
+        if (
+            y0_core_ndim is not None
+            or self.loop_strategy not in (lstrat.NoLoop, lstrat.Determine)
+            or jnp.ndim(t0) > 0
+            or jnp.ndim(t1) > 0
+        ):
+            return solve_batched(
+                self.loop_strategy,
+                solve,
+                t0,
+                t1,
+                y0,
+                state,
+                y0_core_ndim=y0_core_ndim,
+            )
+
+        soln: dfx.Solution = solve(t0=t0, t1=t1, y0=y0, **state)
         # Optionally vectorize the interpolation.
         if vectorize_interpolation and soln.interpolation is not None:
             soln = VectorizedDenseInterpolation.apply_to_solution(soln)

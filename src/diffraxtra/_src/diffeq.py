@@ -175,8 +175,8 @@ class DiffEqSolver(AbstractDiffEqSolver):  # pylint: disable=R0903,W0223
 
     >>> import dataclasses
 
-    Batched ``t0`` or ``t1`` need a per-element solve. ``Determine`` uses one
-    only then, and solves the batch as one system otherwise.
+    Batched ``t0``, ``t1`` or ``dt0`` need a per-element solve. ``Determine``
+    uses one only then, and solves the batch as one system otherwise.
 
     >>> auto = dataclasses.replace(per_element, loop_strategy=lstrat.Determine)
     >>> soln = auto(term, t0=jnp.array([0.0, 1.0]), t1=3, dt0=0.1, y0=y0,

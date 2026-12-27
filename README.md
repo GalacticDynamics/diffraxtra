@@ -203,8 +203,8 @@ For a full enumeration of the ways to construct a `DiffEqSolver` object, see
 that belong to one element. The solver's `loop_strategy` field says how the
 batch is solved. `NoLoop`, the default, solves it as one system with one
 step-size controller. `VMap`, `Vectorize` and `Scan` solve each element on its
-own, and `Determine` does that only when `t0` or `t1` is batched. Every strategy
-returns the solution batch-first.
+own, and `Determine` does that only when `t0`, `t1` or `dt0` is batched. Every
+strategy returns the solution batch-first.
 
 ```pycon
 >>> import jaxmore.loop_strategies as lstrat

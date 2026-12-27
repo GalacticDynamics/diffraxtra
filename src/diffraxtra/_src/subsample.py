@@ -165,17 +165,23 @@ def subsample(soln: dfx.Solution, /, *, max_steps: int) -> dfx.Solution:
     original dense buffers. This does not change the integration's step budget.
 
     Supports PyTree states, backward integration, and
-    :class:`~diffraxtra.VectorizedDenseInterpolation`. For ordinary batched dense
+    `diffraxtra.VectorizedDenseInterpolation`. For ordinary batched dense
     solutions, apply with ``jax.vmap``. Under JIT, ``max_steps`` must be static.
 
-    Args:
-        soln: A solution saved with ``diffrax.SaveAt(dense=True)``.
-        max_steps: Positive integer number of intervals in the new interpolation.
+    Parameters
+    ----------
+    soln
+        A solution saved with ``diffrax.SaveAt(dense=True)``.
+    max_steps
+        Positive integer number of intervals in the new interpolation.
 
-    Returns:
+    Returns
+    -------
+    diffrax.Solution
         A new ``diffrax.Solution`` containing the smaller dense interpolation.
 
-    Examples:
+    Examples
+    --------
     >>> import diffrax as dfx
     >>> from diffraxtra import subsample
     >>> sol = dfx.diffeqsolve(

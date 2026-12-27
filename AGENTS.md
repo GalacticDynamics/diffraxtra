@@ -27,6 +27,7 @@ uv run nox -s lint           # chains to `precommit`, `pylint`, and `mypy`
 uv run nox -s precommit      # pre-commit on all files
 uv run nox -s pylint         # pylint over src/
 uv run nox -s mypy           # mypy over src/
+uv run nox -s docs           # strict docs build into site/; `-- --serve` previews
 uv run nox -s build          # sdist + wheel
 ```
 
@@ -37,7 +38,7 @@ new session needs its group to exist.
 
 ## Architecture
 
-The public API is the seven names re-exported from
+The public API is the eight names re-exported from
 [src/diffraxtra/\_\_init\_\_.py](src/diffraxtra/__init__.py); everything else
 lives under `src/diffraxtra/_src/` and is private. Each public class is an
 abstract/`@final` pair of `equinox.Module`s, with `eqx.AbstractVar` fields on
@@ -86,17 +87,18 @@ on us.
 [tests/test_scan_adjoint.py](tests/test_scan_adjoint.py), which checks
 `ScanAdjoint` against `diffrax.DirectAdjoint`. Everything else collected is an
 example run by [sybil](https://sybil.readthedocs.io) from
-[conftest.py](conftest.py); `testpaths` is `README.md`, `src/`, `skills/`,
-`tests/`.
+[conftest.py](conftest.py); `testpaths` is `README.md`, `docs/`, `src/`,
+`skills/`, `tests/`.
 
 - **A new public function, field, or `from_` overload needs a doctest**, or it
   ships untested and uncovered. There is no unit-test layer to fall back on.
-- `>>>` examples in `src/**.py` and `README.md` are parsed as reST doctests.
-  ` ```python ` blocks in Markdown (i.e.
-  [skills/diffraxtra/SKILL.md](skills/diffraxtra/SKILL.md)) are executed by the
-  MyST parser as plain code, so a claim made there only becomes a test if you
-  write it as an `assert`. Fence a block ` ```py ` to have it collected but not
-  run — use that for examples that are meant to fail or are pseudocode.
+- `>>>` examples in `src/**.py` are parsed as reST doctests, and in `README.md`
+  and `docs/` they go in ` ```pycon ` blocks. ` ```python ` blocks in Markdown
+  (i.e. [skills/diffraxtra/SKILL.md](skills/diffraxtra/SKILL.md)) are executed
+  by the MyST parser as plain code, so a claim made there only becomes a test if
+  you write it as an `assert`. Fence a block ` ```py ` to have it collected but
+  not run — use that for examples that are meant to fail or are pseudocode.
+  `docs/` and `README.md` take no such block: `tests/test_docs.py` refuses it.
 - **diffrax releases print different `repr`s**, and CI tests the oldest and the
   newest. Nothing is skipped for it: the examples elide the parts diffrax owns —
   field ordering, whether defaults are printed, `weak_i64` vs `i64`,
@@ -108,6 +110,28 @@ example run by [sybil](https://sybil.readthedocs.io) from
 - `filterwarnings = ["error"]` — a new warning anywhere is a test failure.
 - Output is matched with `ELLIPSIS | NORMALIZE_WHITESPACE`; that is what makes
   the `Solution( t0=f64[], ... )` style of eliding work.
+
+## Documentation
+
+The site is `docs/` built by [Zensical](https://zensical.org) from
+[zensical.toml](zensical.toml), in the [Diátaxis](https://diataxis.fr) layout:
+`tutorials/`, `how-to/`, `reference/`, `explanation/`, plus `start/`. Read the
+Docs builds it from [.readthedocs.yaml](.readthedocs.yaml), and CI runs
+`nox -s docs`.
+
+- **A new page goes in the `nav` of `zensical.toml`** and on its section's
+  `index.md`.
+- **Reference pages are generated** by mkdocstrings from the docstrings, which
+  are numpy-style Markdown: `Parameters` and `Returns` sections, no reST roles.
+  `griffe-sphinx` turns the `#:` comments above fields into their descriptions.
+- **Every example runs under pytest.** `tests/test_docs.py` fails on a code
+  block that nothing would run.
+- **The tutorials' figures are drawn while the site builds.** Their
+  ` ```pycon exec="on" ` blocks run twice, once under pytest, which checks the
+  output, and once in the build, where the hidden `python exec="on" html="on"`
+  block prints the figure with
+  [docs/\_static/figure.py](docs/_static/figure.py). A new block in a tutorial
+  needs the same `session`.
 
 ## Pitfalls
 

@@ -36,7 +36,7 @@ class AbstractVectorizedDenseInterpolation(dfx.AbstractPath[Any]):
     scalar_interpolation: eqx.AbstractVar[dfx.DenseInterpolation]
 
     #: The batch shape of the interpolation without vectorization over the
-    #: solver that produced this interpolation. E.g.
+    #: solver that produced this interpolation.
     batch_shape: eqx.AbstractVar[Shape]
 
     #: The number of leading dims of each interpolated ``y`` that are a batch
@@ -72,14 +72,20 @@ class AbstractVectorizedDenseInterpolation(dfx.AbstractPath[Any]):
     ) -> PyTree[Shaped[Array, "?*shape"], "Y"]:  # type: ignore[name-defined]
         """Evaluate the interpolation at any point in the region of integration.
 
-        Args:
-            t0: The point to evaluate the solution at.
-            t1: If passed, then the increment from `t0` to `t1` is returned.
-                (``=evaluate(t1) - evaluate(t0)``)
-            left: When evaluating at a jump in the solution, whether to return
-                the left-limit or the right-limit at that point.
+        Parameters
+        ----------
+        t0
+            The point to evaluate the solution at.
+        t1
+            If passed, then the increment from `t0` to `t1` is returned.
+            (``=evaluate(t1) - evaluate(t0)``)
+        left
+            When evaluating at a jump in the solution, whether to return the
+            left-limit or the right-limit at that point.
 
-        Return:
+        Returns
+        -------
+        PyTree
             The solution at the given time, of shape
             ``(*batch, *y0.shape[:k], *time, *y0.shape[k:])`` with
             ``k = y_batch_ndim``.
@@ -272,7 +278,7 @@ class VectorizedDenseInterpolation(AbstractVectorizedDenseInterpolation):
     >>> ys.shape  # (batch, *times)
     (3, 2, 2)
 
-    Let's inspect the rest of the API. First, the flattened) original
+    Let's inspect the rest of the API. First, the (flattened) original
     interpolation
 
     >>> interp.scalar_interpolation
@@ -322,7 +328,7 @@ class VectorizedDenseInterpolation(AbstractVectorizedDenseInterpolation):
     scalar_interpolation: dfx.DenseInterpolation
 
     #: The batch shape of the interpolation without vectorization over the
-    #: solver that produced this interpolation. E.g.
+    #: solver that produced this interpolation.
     batch_shape: Shape = eqx.field(converter=tuple, static=True)
 
     def __init__(

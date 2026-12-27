@@ -257,9 +257,7 @@ class AbstractDiffEqSolver(eqx.Module):
         if (
             y0_core_ndim is not None
             or self.loop_strategy not in (lstrat.NoLoop, lstrat.Determine)
-            or jnp.ndim(t0) > 0
-            or jnp.ndim(t1) > 0
-            or (dt0 is not None and jnp.ndim(dt0) > 0)
+            or any(jnp.ndim(t) > 0 for t in (t0, t1, dt0) if t is not None)
         ):
             return solve_batched(
                 self.loop_strategy,

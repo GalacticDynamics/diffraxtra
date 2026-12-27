@@ -311,21 +311,34 @@ def test_event_shapes(strategy):
 
 @all_strategies
 def test_save_steps(strategy):
-    """Saving every step gives a step grid per element under every strategy."""
+    """Saving every step gives each element its own step grid, or NoLoop's one."""
     solver = DiffEqSolver(
         dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy, max_steps=64
     )
-    soln = solver(
-        term,
-        t0=0.0,
-        t1=1.0,
-        dt0=0.1,
-        y0=jnp.ones((4, 3)),
-        saveat=dfx.SaveAt(steps=True),
-        y0_core_ndim=1,
-    )
+    # Different scales take different numbers of steps against atol.
+    y0 = jnp.array([1.0, 1e-6, 1e-3, 10.0])[:, None] * jnp.ones(3)
+    steps = dfx.SaveAt(steps=True)
+    soln = solver(term, t0=0.0, t1=1.0, dt0=0.1, y0=y0, saveat=steps, y0_core_ndim=1)
     assert soln.ts.shape == (4, 64)
     assert soln.ys.shape == (4, 64, 3)
+    if strategy is lstrat.NoLoop:
+        assert (soln.ts == soln.ts[0]).all()
+        return
+    for i in range(4):
+        want = dfx.diffeqsolve(
+            term,
+            dfx.Dopri5(),
+            0.0,
+            1.0,
+            0.1,
+            y0[i],
+            saveat=steps,
+            stepsize_controller=pid,
+            max_steps=64,
+        ).ts
+        # The unused steps are padded with inf, which assert_allclose matches.
+        np.testing.assert_allclose(soln.ts[i], want, rtol=1e-9, atol=0)
+    assert not (soln.ts == soln.ts[0]).all()
 
 
 @per_element
@@ -619,6 +632,7 @@ def test_dense_batch_first(strategy):
     assert soln.evaluate(t[:, None]).shape == (4, 2, 1, 3)
     want = y0[:, None, :] * jnp.exp(-t)[None, :, None]
     assert jnp.allclose(got, want, rtol=1e-6, atol=0)
+    assert jnp.allclose(soln.derivative(t), -want, rtol=1e-5, atol=0)
 
 
 @all_strategies

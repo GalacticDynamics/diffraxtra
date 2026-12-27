@@ -50,6 +50,9 @@ def fixed_steps(
     ``t0`` and ``dt`` must be scalars. To run several grids, `jax.vmap` over
     them.
 
+    If you trace ``t0`` under `jax.jit`, trace ``dt`` as well. With a constant
+    ``dt``, `diffrax.StepTo` can still reject the grid.
+
     Examples
     --------
     >>> import jax

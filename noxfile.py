@@ -11,6 +11,8 @@ nox.needs_version = ">=2024.3.2"
 nox.options.default_venv_backend = "uv"
 
 DIR = Path(__file__).parent.resolve()
+FAILED = "&lt;code block:"  # how markdown-exec names a block in a traceback
+FIGURE = '```python exec="on" html="on"'
 
 
 # =============================================================================
@@ -57,6 +59,25 @@ def mypy(s: nox.Session, /) -> None:
 def test(s: nox.Session, /) -> None:
     """Run the tests."""
     s.run("pytest", *s.posargs)
+
+
+# =============================================================================
+# Documentation
+
+
+@session(uv_groups=["docs"], reuse_venv=True)
+def docs(s: nox.Session, /) -> None:
+    """Build the docs into site/, failing on warnings. `-- --serve` previews them."""
+    if "--serve" in s.posargs:
+        s.run("zensical", "serve")
+        return
+    s.run("zensical", "build", "--strict", "--clean", *s.posargs)
+    # `--strict` passes when a figure block raises; its traceback is in the page.
+    # It also passes when a block prints nothing, which leaves out the figure.
+    pages = "".join(p.read_text("utf-8") for p in Path("site").rglob("*.html"))
+    wanted = sum(p.read_text("utf-8").count(FIGURE) for p in Path("docs").rglob("*.md"))
+    if FAILED in pages or pages.count('role="img"') != wanted:
+        s.error("a figure block raised or printed nothing: look for it in site/")
 
 
 # =============================================================================

@@ -556,6 +556,96 @@ def test_per_element_backward(strategy):
     assert jnp.allclose(soln.ys, want, rtol=1e-12, atol=0)
 
 
+# ==========================================================
+# A batched dt0
+
+
+fixed = dfx.ConstantStepSize()
+
+
+def single_fixed_steps(t0, t1, dt0, y0):
+    """One fixed-step `diffrax.diffeqsolve` per element, for reference."""
+    batch = jnp.broadcast_shapes(jnp.shape(t0), jnp.shape(t1), jnp.shape(dt0))
+    t0, t1, dt0 = (jnp.broadcast_to(x, batch).ravel() for x in (t0, t1, dt0))
+    ys = [
+        dfx.diffeqsolve(term, dfx.Dopri5(), t0[i], t1[i], dt0[i], y0).ys[-1]
+        for i in range(t0.size)
+    ]
+    return jnp.stack(ys).reshape(*batch, *jnp.shape(y0))
+
+
+@pytest.mark.parametrize("strategy", [lstrat.VMap, lstrat.Vectorize, lstrat.Scan])
+def test_per_element_dt0(strategy):
+    """Each element steps with its own ``dt0`` and ``y0``, forward or backward."""
+    solver = DiffEqSolver(
+        dfx.Dopri5(), stepsize_controller=fixed, loop_strategy=strategy
+    )
+    t1 = jnp.array([1.0, -1.0, 0.5])
+    dt0 = jnp.array([0.25, -0.5, 0.125])
+    y0 = jnp.arange(1.0, 10.0).reshape(3, 3)
+    soln = solver(term, t0=0.0, t1=t1, dt0=dt0, y0=y0, y0_core_ndim=1)
+    assert soln.ys.shape == (3, 1, 3)
+    want = jnp.stack([single_fixed_steps(0.0, t1[i], dt0[i], y0[i]) for i in range(3)])
+    np.testing.assert_allclose(soln.ys[:, -1], want, rtol=1e-12, atol=0)
+    # With a fixed step the answer depends on dt0, so the split is what's tested.
+    coarse = single_fixed_steps(0.0, t1[2], 0.25, y0[2])
+    assert not jnp.allclose(want[2], coarse, rtol=1e-9, atol=0)
+
+
+@per_element
+def test_dt0_size_one_batch_dims(strategy):
+    """A ``dt0`` with size-1 dims broadcasts with ``t1`` into the batch."""
+    solver = DiffEqSolver(
+        dfx.Dopri5(), stepsize_controller=fixed, loop_strategy=strategy
+    )
+    t1 = jnp.array([1.0, 2.0, 0.5])  # (3,)
+    dt0 = jnp.array([[0.25], [0.125]])  # (2, 1)
+    y0 = jnp.ones(3)
+    soln = solver(term, t0=0.0, t1=t1, dt0=dt0, y0=y0, y0_core_ndim=1)
+    assert soln.ys.shape == (2, 3, 1, 3)
+    assert soln.t1.shape == (2, 3)
+    want = single_fixed_steps(0.0, t1, dt0, y0)
+    np.testing.assert_allclose(soln.ys[..., -1, :], want, rtol=1e-12, atol=0)
+
+
+@per_element
+def test_dt0_none_with_batched_times(strategy):
+    """``dt0=None`` lets each element's controller choose its first step."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=pid, loop_strategy=strategy)
+    t1 = jnp.array([1.0, -1.0, 0.5])
+    y0 = jnp.ones((3, 3))
+    end = dfx.SaveAt(t1=True)
+    soln = solver(term, t0=0.0, t1=t1, dt0=None, y0=y0, saveat=end, y0_core_ndim=1)
+    want = loop_of_single_solves(y0, t1=t1, dt0=None, save=end)
+    np.testing.assert_allclose(soln.ys, want, rtol=1e-12, atol=0)
+
+
+def test_noloop_batched_dt0_raises():
+    """One solve takes one ``dt0``."""
+    solver = DiffEqSolver(dfx.Dopri5(), stepsize_controller=fixed)
+    with pytest.raises(ValueError, match="t0, t1 and dt0"):
+        solver(term, t0=0.0, t1=1.0, dt0=jnp.array([0.1, 0.2]), y0=1.0, y0_core_ndim=0)
+
+
+def test_batched_dt0_requires_core_ndim():
+    """A batched ``dt0`` makes a batch, which needs declaring."""
+    solver = DiffEqSolver(dfx.Dopri5(), loop_strategy=lstrat.Determine)
+    with pytest.raises(ValueError, match="y0_core_ndim"):
+        solver(term, t0=0.0, t1=1.0, dt0=jnp.array([0.1, 0.2]), y0=jnp.ones((2, 3)))
+
+
+def test_determine_batched_dt0_per_element():
+    """`Determine` solves per element when only ``dt0`` is batched."""
+    solver = DiffEqSolver(
+        dfx.Dopri5(), stepsize_controller=fixed, loop_strategy=lstrat.Determine
+    )
+    dt0 = jnp.array([0.25, 0.125])
+    y0 = jnp.arange(1.0, 7.0).reshape(2, 3)
+    soln = solver(term, t0=0.0, t1=1.0, dt0=dt0, y0=y0, y0_core_ndim=1)
+    want = jnp.stack([single_fixed_steps(0.0, 1.0, dt0[i], y0[i]) for i in range(2)])
+    np.testing.assert_allclose(soln.ys[:, -1], want, rtol=1e-12, atol=0)
+
+
 @all_strategies
 def test_size_one_batch_dims_kept(strategy):
     """Batch dims of size 1 stay in the output."""

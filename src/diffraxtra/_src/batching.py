@@ -36,16 +36,16 @@ def core_ndims(y0: PyTree[Any], y0_core_ndim: int | PyTree[int], /) -> PyTree[in
 
 
 def batch_shape(
-    t0: Any, t1: Any, y0: PyTree[Any], core: PyTree[int], /
+    times: tuple[Any, ...], y0: PyTree[Any], core: PyTree[int], /
 ) -> tuple[int, ...]:
-    """Broadcast the batch shapes of the times and of each leaf of ``y0``."""
+    """Broadcast the shapes of the times and the batch shape of each ``y0`` leaf."""
     y_batches = []
     for y, n in zip(jax.tree.leaves(y0), jax.tree.leaves(core), strict=True):
         if not 0 <= n <= jnp.ndim(y):
             msg = f"y0_core_ndim={n} doesn't fit a y0 leaf of shape {jnp.shape(y)}"
             raise ValueError(msg)
         y_batches.append(jnp.shape(y)[: jnp.ndim(y) - n])
-    return jnp.broadcast_shapes(jnp.shape(t0), jnp.shape(t1), *y_batches)
+    return jnp.broadcast_shapes(*map(jnp.shape, times), *y_batches)
 
 
 def state_core_ndim(x: Any, batch: tuple[int, ...], /) -> int:
@@ -76,21 +76,27 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
     solve: Callable[..., dfx.Solution],
     t0: Any,
     t1: Any,
+    dt0: Any,
     y0: PyTree[Any],
     state: dict[str, Any],
     /,
     *,
     y0_core_ndim: int | PyTree[int] | None,
 ) -> dfx.Solution:
-    """Solve ``solve(t0=, t1=, y0=, **state)`` with ``strategy``, batch-first."""
-    times_batched = jnp.ndim(t0) > 0 or jnp.ndim(t1) > 0
+    """Solve ``solve(t0=, t1=, dt0=, y0=, **state)`` with ``strategy``, batch-first.
+
+    ``t0``, ``t1`` and ``dt0`` are scalars for each element, so any dims they
+    have are batch dims. A ``dt0`` of `None` is passed to every element.
+    """
+    times = (t0, t1) if dt0 is None else (t0, t1, dt0)
+    times_batched = any(jnp.ndim(t) > 0 for t in times)
     # `Determine` solves per element only when one solve is impossible.
     if strategy is lstrat.Determine and not times_batched:
         strategy = lstrat.NoLoop  # type: ignore[assignment]
     if strategy is lstrat.NoLoop and times_batched:
         msg = (
             "loop_strategy=NoLoop solves the batch as one system, which needs "
-            "scalar t0 and t1. Use VMap, Vectorize or Scan to solve each "
+            "scalar t0, t1 and dt0. Use VMap, Vectorize or Scan to solve each "
             "element on its own, or Determine to choose."
         )
         raise ValueError(msg)
@@ -98,12 +104,12 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
         msg = (
             f"loop_strategy={strategy.__name__} needs the batch declared: pass "
             "y0_core_ndim, the number of trailing dims of each y0 leaf that "
-            "belong to one element. Batched t0 or t1 need it too."
+            "belong to one element. Batched t0, t1 or dt0 need it too."
         )
         raise ValueError(msg)
 
     core = core_ndims(y0, y0_core_ndim)
-    batch = batch_shape(t0, t1, y0, core)
+    batch = batch_shape(times, y0, core)
     # `jax.vmap` of an adaptive solve can't reduce over zero elements.
     if 0 in batch and strategy is not lstrat.NoLoop:
         strategy = lstrat.Scan  # type: ignore[assignment]
@@ -115,7 +121,7 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
             y0,
             core,
         )
-        soln: dfx.Solution = solve(t0=t0, t1=t1, y0=y0, **state)
+        soln: dfx.Solution = solve(t0=t0, t1=t1, dt0=dt0, y0=y0, **state)
         # Move the batch in front of the save times, in ys and in dense output,
         # and give each element the (shared) times, result, stats and event
         # mask. The saved state stays the one solve's, to continue it.
@@ -147,14 +153,15 @@ def solve_batched(  # pylint: disable=R0913,R0914,R0917
         state_core_ndim(x, batch) for x in jax.tree.leaves(state)
     ]
 
-    def solve_one(t0: Any, t1: Any, *leaves: Any) -> dfx.Solution:
+    def solve_one(t0: Any, t1: Any, dt0: Any, *leaves: Any) -> dfx.Solution:
         y0, state = jax.tree.unflatten(treedef, leaves)
-        return solve(t0=t0, t1=t1, y0=y0, **state)
+        return solve(t0=t0, t1=t1, dt0=dt0, y0=y0, **state)
 
+    # `jaxmore.loop` passes a `None` dt0 through to every element.
     signature = ",".join(
-        ["()", "()"]
+        ["()"] * 3
         + [f"({','.join(f'c{i}_{j}' for j in range(n))})" for i, n in enumerate(ncore)]
     )
-    soln = jaxmore.loop(strategy, solve_one, signature=signature)(t0, t1, *leaves)
+    soln = jaxmore.loop(strategy, solve_one, signature=signature)(t0, t1, dt0, *leaves)
 
     return VectorizedDenseInterpolation.apply_to_solution(soln)

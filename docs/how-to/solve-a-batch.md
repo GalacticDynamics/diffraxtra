@@ -65,7 +65,7 @@ of integers with the same structure:
 ((4, 3, 3), (4, 3))
 ```
 
-## Give each element its own times
+## Give each element its own times and first step
 
 If the elements start or end at different times, pass arrays for `t0` or `t1`.
 They broadcast against the batch dimensions of `y0`.

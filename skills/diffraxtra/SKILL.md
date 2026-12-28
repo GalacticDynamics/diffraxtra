@@ -390,8 +390,9 @@ solve is jitted for you. Consequences worth knowing before you profile:
   also static. So are `loop_strategy` and `y0_core_ndim`.
 - A structurally different `solver`, `stepsize_controller`, or `adjoint`
   retraces. Reusing one `DiffEqSolver` instance across calls is the point.
-- `y0`'s dtype and shape are traced normally, so `y0=1` (int) and `y0=1.0`
-  (float) are two compilations.
+- `eqx.filter_jit` traces arrays only. A Python number is static wherever it
+  appears (`y0`, `t0`, `t1`, `dt0`, `args`, a controller's `rtol`), so `y0=1.0`
+  and `y0=2.0` are two compilations. Pass values that change as arrays.
 - Don't wrap `solver(...)` in another `jax.jit` expecting a speedup; it is
   already jitted. Do wrap a _larger_ function that calls it.
 
@@ -400,7 +401,8 @@ solve is jitted for you. Consequences worth knowing before you profile:
 `DiffEqSolver.from_` is a `plum`-dispatched classmethod that normalises a
 `DiffEqSolver`, a `dfx.AbstractSolver`, a `Mapping`, or an `eqx.Partial` into a
 `DiffEqSolver`. Use it in library code that accepts "a solver" loosely; the
-[README](../../README.md#diffeqsolver) has a worked example of each.
+[how-to guide](../../docs/how-to/build-a-solver.md#accept-whatever-the-caller-has)
+has a worked example of each.
 
 Three things the examples don't show: passing an existing instance returns it
 unchanged rather than copying; that overload requires an **exact** type match,

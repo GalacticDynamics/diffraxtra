@@ -176,45 +176,54 @@ class AbstractDiffEqSolver(eqx.Module):
 
         For all arguments, see `diffrax.diffeqsolve`.
 
-        Args:
-            terms : the terms of the differential equation.
-            t0: the start of the region of integration. With
-                ``y0_core_ndim`` and a per-element ``loop_strategy`` (or
-                ``Determine``) it may be batched.
-            t1: the end of the region of integration. Batched as ``t0`` may
-                be.
-            dt0: the step size to use for the first step. Batched as ``t0``
-                may be, to give each element its own.
-            y0: the initial value. This can be any PyTree of JAX arrays.
-            args: any additional arguments to pass to the vector field.
-            saveat: what times to save the solution of the differential equation.
-            adjoint: how to differentiate diffeqsolve.
-            event: an event at which to terminate the solve early.
-            max_steps: the maximum number of steps to take before quitting.
-                Omit it to use the field. `MaxSteps.AUTO` (or ``"auto"``)
-                means ``len(ts) - 1`` with a `diffrax.StepTo` controller, and
-                diffrax's default otherwise.
-            throw: whether to raise an exception if the integration fails.
-            progress_meter: a progress meter.
-            solver_state: some initial state for the solver.
-            controller_state: some initial state for the step size controller.
-            made_jump: whether a jump has just been made at t0. Solved per
-                element, a ``solver_state``, ``controller_state`` or
-                ``made_jump`` leaf whose shape starts with the batch shape is
-                split between the elements, one that doesn't start with the
-                batch's first dim is passed whole to each, and any other
-                raises.
-
-            vectorize_interpolation: whether to vectorize the interpolation
-                using `VectorizedDenseInterpolation`. A solve with
-                ``y0_core_ndim`` always does.
-            y0_core_ndim: the number of trailing dims of each ``y0`` leaf that
-                belong to one element (an int for every leaf, or a pytree of
-                ints like ``y0`` or a prefix of it). The leading dims,
-                broadcast with the shapes of ``t0``, ``t1`` and ``dt0``, are
-                the batch.
-                Giving it solves with ``loop_strategy`` and returns the
-                solution batch-first.
+        Parameters
+        ----------
+        terms
+            the terms of the differential equation.
+        t0
+            the start of the region of integration. With ``y0_core_ndim`` and a
+            per-element ``loop_strategy`` (or ``Determine``) it may be batched.
+        t1
+            the end of the region of integration. Batched as ``t0`` may be.
+        dt0
+            the step size to use for the first step. Batched as ``t0`` may be,
+            to give each element its own.
+        y0
+            the initial value. This can be any PyTree of JAX arrays.
+        args
+            any additional arguments to pass to the vector field.
+        saveat
+            what times to save the solution of the differential equation.
+        event
+            an event at which to terminate the solve early.
+        max_steps
+            the maximum number of steps to take before quitting. Omit it to use
+            the field. `MaxSteps.AUTO` (or ``"auto"``) means ``len(ts) - 1``
+            with a `diffrax.StepTo` controller, and diffrax's default otherwise.
+        throw
+            whether to raise an exception if the integration fails.
+        progress_meter
+            a progress meter.
+        solver_state
+            some initial state for the solver.
+        controller_state
+            some initial state for the step size controller.
+        made_jump
+            whether a jump has just been made at t0. Solved per element, a
+            ``solver_state``, ``controller_state`` or ``made_jump`` leaf whose
+            shape starts with the batch shape is split between the elements, one
+            that doesn't start with the batch's first dim is passed whole to
+            each, and any other raises.
+        vectorize_interpolation
+            whether to vectorize the interpolation using
+            `VectorizedDenseInterpolation`. A solve with ``y0_core_ndim`` always
+            does.
+        y0_core_ndim
+            the number of trailing dims of each ``y0`` leaf that belong to one
+            element (an int for every leaf, or a pytree of ints like ``y0`` or a
+            prefix of it). The leading dims, broadcast with the shapes of
+            ``t0``, ``t1`` and ``dt0``, are the batch. Giving it solves with
+            ``loop_strategy`` and returns the solution batch-first.
 
         """
         # Parse `max_steps`, allowing for it to be overridden.

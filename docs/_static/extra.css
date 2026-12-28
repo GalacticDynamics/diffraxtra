@@ -1,0 +1,12 @@
+/* Figures drawn by the tutorials: never wider than the page. */
+.md-typeset svg[role="img"] {
+  display: block;
+  height: auto;
+  margin: 1em auto;
+  max-width: 100%;
+}
+
+/* The logo is black, so it needs inverting on the dark page. */
+[data-md-color-scheme="slate"] .md-logo img {
+  filter: invert(1);
+}
